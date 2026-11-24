@@ -360,7 +360,85 @@
   // Puter's pickers carry `undefinedOnCancel`, which the editors await; ours already settles on cancel.
   const cancellable = (p) => Object.assign(p, { undefinedOnCancel: p });
 
+  /* ---------- AI ----------
+   * puter.ai.chat over Nextcloud's task processing (AiController runs core:text2text:chatwithtools with the
+   * provider the admin configured). Exists only when that task type is available: the editors show their
+   * AI features when puter.ai.chat exists. Replies come whole (not streamed); the editors accept that. */
+  // ponytail: a synchronous request at load, because the editors decide at first render whether there is AI.
+  const aiAvailable = (() => {
+    try {
+      const x = new XMLHttpRequest();
+      x.open('GET', `${webroot}/index.php/apps/puteroffice/ai`, false);
+      x.send();
+      return x.status === 200 && JSON.parse(x.responseText).available === true;
+    } catch { return false; }
+  })();
+
+  const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => (typeof p === 'string' ? p : p?.text ?? '')).join('') : c == null ? '' : JSON.stringify(c));
+  /** One message's content as OpenAI takes it: Anthropic-style images become image_url, cache markers go. */
+  function contentOf(c) {
+    if (!Array.isArray(c)) return textOf(c);
+    const parts = c.map((p) => {
+      if (typeof p === 'string') return { type: 'text', text: p };
+      if (p?.type === 'image' && p.source?.data) return { type: 'image_url', image_url: { url: `data:${p.source.media_type};base64,${p.source.data}` } };
+      if (p?.type === 'image_url') return { type: 'image_url', image_url: p.image_url };
+      if (p?.type === 'document') return { type: 'text', text: '[An attached document was left out: this AI service takes text and images only.]' };
+      return { type: 'text', text: textOf(p?.text ?? p?.content ?? '') };
+    });
+    return parts.every((p) => p.type === 'text') ? parts.map((p) => p.text).join('') : parts;
+  }
+  /** The editors' conversation (OpenAI shape, Claude-style tool results allowed) -> the chat-with-tools task's input. */
+  function taskInput(messages, tools) {
+    const system = [];
+    const out = [];
+    for (const m of messages) {
+      if (m.role === 'system') { system.push(textOf(m.content)); continue; }
+      if (m.role === 'tool') { out.push({ role: 'tool', tool_call_id: m.tool_call_id, content: textOf(m.content) }); continue; }
+      if (Array.isArray(m.content) && m.content.some((p) => p?.type === 'tool_result')) {
+        for (const p of m.content) if (p?.type === 'tool_result') out.push({ role: 'tool', tool_call_id: p.tool_use_id, content: textOf(p.content) });
+        const rest = m.content.filter((p) => p?.type !== 'tool_result');
+        if (rest.length) out.push({ role: m.role, content: contentOf(rest) });
+        continue;
+      }
+      const msg = { role: m.role, content: contentOf(m.content) };
+      if (m.tool_calls?.length) {
+        msg.tool_calls = m.tool_calls.map((c) => {
+          const a = c.function?.arguments ?? c.args ?? c.input ?? {};
+          let args = a;
+          if (typeof a === 'string') { try { args = a.trim() ? JSON.parse(a) : {}; } catch { args = {}; } }
+          return { id: c.id, name: c.function?.name ?? c.name, args }; // the task type's shape; Nextcloud turns it back into OpenAI's
+        });
+      }
+      out.push(msg);
+    }
+    let k = out.length; // tool results answering the last reply go in tool_message, after the history
+    while (k > 0 && out[k - 1].role === 'tool') k--;
+    return {
+      system_prompt: system.join('\n\n'),
+      history: out.slice(0, k).map((m) => JSON.stringify(m)),
+      tool_message: k < out.length ? JSON.stringify(out.slice(k).map(({ tool_call_id, content }) => ({ tool_call_id, content }))) : '',
+      tools: JSON.stringify(tools || []),
+    };
+  }
+  async function aiChat(prompt, ...rest) {
+    await ready;
+    const options = rest.find((o) => o && typeof o === 'object' && !Array.isArray(o)) || {};
+    const messages = typeof prompt === 'string' ? [{ role: 'user', content: prompt }] : prompt;
+    const res = await fetch(`${webroot}/index.php/apps/puteroffice/ai/chat`, {
+      method: 'POST', credentials: 'same-origin', signal: options.signal,
+      headers: { requesttoken: cfg.requesttoken, 'Content-Type': 'application/json' },
+      body: JSON.stringify(taskInput(messages, options.tools)),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw fail(`http_${res.status}`, body.error || `The AI service did not answer (${res.status}).`, res.status);
+    let calls = [];
+    try { calls = body.tool_calls ? JSON.parse(body.tool_calls) : []; } catch { calls = []; }
+    const tool_calls = calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args ?? {}) } }));
+    return { message: { role: 'assistant', content: body.output || '', ...(tool_calls.length ? { tool_calls } : {}) }, finish_reason: tool_calls.length ? 'tool_calls' : 'stop' };
+  }
+
   window.puter = {
+    ...(aiAvailable ? { ai: { chat: aiChat } } : {}),
     env: 'app', // the editors' "inside a desktop" mode: no sign-in/out, window title follows the file
     appID: 'puteroffice',
     exit,

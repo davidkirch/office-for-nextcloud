@@ -6,6 +6,7 @@ import { JSDOM } from 'jsdom'
 
 const files = new Map([['Budget.xlsx', { body: 'v1', etag: '"e1"' }]]) // the fake server's state
 const prefs = new Map() // the fake KvController
+let aiRequest = null // what the shim sent to AiController
 const log = []
 const multistatus = (rel, f) => `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:response>
   <d:href>/nc/remote.php/dav/files/admin/${encodeURI(rel)}</d:href><d:propstat><d:prop><d:getetag>${f.etag}</d:getetag>
@@ -22,6 +23,10 @@ async function fakeFetch(url, { method = 'GET', headers = {}, body } = {}) {
 		return new Response(`<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:nc="http://nextcloud.org/ns"><d:response><d:href>/nc/remote.php/dav/versions/admin/versions/42/</d:href></d:response>${v(100, '')}${v(300, 'Mine')}${v(200, '')}</d:multistatus>`, { status: 207 })
 	}
 	if (u.pathname.startsWith('/nc/remote.php/dav/versions/admin/versions/42/') && method === 'GET') return new Response('old')
+	if (u.pathname === '/nc/index.php/apps/puteroffice/ai/chat') {
+		aiRequest = JSON.parse(body)
+		return Response.json({ output: '', tool_calls: JSON.stringify([{ id: 'c2', name: 'add_slide', args: { title: 'Hi' } }]) })
+	}
 	if (u.pathname === '/nc/index.php/apps/puteroffice/kv') {
 		if (method === 'PUT') { const { key, value } = JSON.parse(body); prefs.set(key, value); return Response.json({ ok: true }) }
 		const key = u.searchParams.get('key')
@@ -44,6 +49,8 @@ async function fakeFetch(url, { method = 'GET', headers = {}, body } = {}) {
 
 const dom = new JSDOM('<!doctype html>', { url: 'https://nc.test/nc/custom_apps/puteroffice/editors/spreadsheet/index.html?path=/Budget.xlsx', runScripts: 'outside-only' })
 dom.window.fetch = fakeFetch
+// The shim asks synchronously at load whether Nextcloud has an AI provider: say yes.
+dom.window.XMLHttpRequest = class { open(m, url) { this.url = url } send() { this.status = this.url.endsWith('/apps/puteroffice/ai') ? 200 : 404; this.responseText = '{"available":true}' } }
 dom.window.Blob = Blob // jsdom's Blob has no .text()
 dom.window.eval(readFileSync(new URL('../js/puter-nextcloud.js', import.meta.url), 'utf8'))
 const { puter } = dom.window
@@ -75,6 +82,24 @@ assert.equal(vs.filter((v) => v.current).length, 0) // the fake file's mtime (0)
 assert.equal(await (await puter.fs.read(vs[1].path)).text(), 'old')
 await assert.rejects(puter.nextcloud.versions.read('/nc/remote.php/dav/versions/bob/versions/7/1'), { code: 'forbidden' })
 await assert.rejects(puter.nextcloud.versions.remove('/nc/remote.php/dav/versions/admin/versions/../../bob/x'), { code: 'forbidden' })
+
+// AI: the editors' conversation (with a Claude-style tool result, as Presentation sends it) becomes the
+// chat-with-tools task's input, and the task's tool calls come back in OpenAI's shape.
+const reply = await puter.ai.chat([
+	{ role: 'system', content: 'Be brief.' },
+	{ role: 'user', content: [{ type: 'text', text: 'Add a slide', cache_control: { type: 'ephemeral' } }] },
+	{ role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_deck', arguments: '{"all":true}' } }] },
+	{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c1', content: '3 slides' }] },
+], { tools: [{ type: 'function', function: { name: 'add_slide', parameters: {} } }] })
+assert.equal(aiRequest.system_prompt, 'Be brief.')
+assert.equal(JSON.stringify(aiRequest.history.map((h) => JSON.parse(h))), JSON.stringify([
+	{ role: 'user', content: 'Add a slide' },
+	{ role: 'assistant', content: '', tool_calls: [{ id: 'c1', name: 'read_deck', args: { all: true } }] },
+]))
+assert.equal(aiRequest.tool_message, JSON.stringify([{ tool_call_id: 'c1', content: '3 slides' }]))
+assert.equal(JSON.parse(aiRequest.tools)[0].function.name, 'add_slide')
+assert.equal(reply.finish_reason, 'tool_calls')
+assert.equal(JSON.stringify(reply.message.tool_calls), JSON.stringify([{ id: 'c2', type: 'function', function: { name: 'add_slide', arguments: '{"title":"Hi"}' } }]))
 
 // Settings round-trip as JSON through the server, with the request token.
 assert.equal(await puter.kv.get('spreadsheet:settings:v1'), null)

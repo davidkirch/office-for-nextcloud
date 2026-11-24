@@ -24,11 +24,15 @@ Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` s
 - `editors/<name>/`: the built editor, served statically. Opened as `index.html?path=/Folder/file.xlsx`.
 - `dev/build-editors.sh` builds each editor from the everything checkout's committed `HEAD` (copied to
   `.build/`), applies `patches/<name>/*.patch` (the build stops if one no longer applies), and rewords
-  "Puter" to "Nextcloud" before Vite hashes the assets. Patches today: Documents' Open… / Ctrl+O use the
-  Nextcloud dialog instead of the device's; Presentation shows no "Ask AI" without an AI service.
+  "Puter" to "Nextcloud" before Vite hashes the assets. Patches: Open from Nextcloud (Documents), no "Ask AI" without an AI
+  service (Presentation), Share in Nextcloud (all three), version help text (Spreadsheet, Documents).
 - Share (Documents' Share menu, Spreadsheet's Share button, a Share button added to Presentation) opens
   Nextcloud's own sharing: a popup of Files with the file's sidebar on Sharing (`?puteroffice-share=<fileid>`,
   handled in `src/files.js`).
+- AI (Presentation's assistant, Spreadsheet's and Documents' AI tools) runs through Nextcloud's task
+  processing: `lib/Controller/AiController.php` runs `core:text2text:chatwithtools` synchronously with
+  whatever provider the admin configured (e.g. Assistant + OpenAI/LocalAI integration). Without one, the
+  editors' AI features stay hidden. Replies come whole, not streamed.
 - Each editor's top-left back button reads "Back to Files": it runs the editor's own close flow (saves
   pending edits, asks when that fails) and returns to the document's folder in Files.
 - Saves use `If-Match`, so a file changed elsewhere is never silently overwritten.
@@ -62,6 +66,8 @@ DOCKER_CONFIG=$PWD/.docker npm run deploy   # copy into the local AIO container 
 
 - Nextcloud: https://nextcloud-aio-apache.kiri.local (user `admin`)
 - AIO admin: https://aio.kiri.local (a Caddy container `aio` fronting the mastercontainer's self-signed :8080)
+- AI: `integration_openai` points at OpenRouter (`openai/gpt-4o-mini`); the key is in Nextcloud's
+  sensitive app config.
 - Admin password: `docker exec nextcloud-aio-mastercontainer php -r '$c=json_decode(file_get_contents("/mnt/docker-aio-config/data/configuration.json"),true); echo $c["secrets"]["NEXTCLOUD_PASSWORD"];'`
 - `.docker/` is a copy of the Docker config without `credsStore` (no credential helper installed).
 - Kiri answers "already connected to network" with 409 where Docker uses 403, which AIO doesn't expect.
