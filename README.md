@@ -29,6 +29,9 @@ Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` s
 - Each editor's top-left back button reads "Back to Files": it runs the editor's own close flow (saves
   pending edits, asks when that fails) and returns to the document's folder in Files.
 - Saves use `If-Match`, so a file changed elsewhere is never silently overwritten.
+- Version history is Nextcloud's: `overrides/<editor>/src/lib/versions.js` replace the editors' snapshot
+  files with Nextcloud's versions (the shim's `puter.nextcloud.versions`). Every save is a version; a named
+  version is a Nextcloud version label; the editors' own labels ("Before restore") never replace a name.
 - New files land in the editors' own folders in the user's home: `Spreadsheets/`, `Documents/`, `Presentations/`.
 - `editors/.htaccess` lets Apache serve file types outside Nextcloud's static whitelist (`.dic`, `.json`, …).
   nginx needs nothing.
@@ -38,9 +41,8 @@ Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` s
 - Documents' File › Close and Spreadsheet's/Presentation's home screens are still reachable and show the
   editors' own file lists; "Back to Files" is the way out to Nextcloud.
 - Translated UIs (e.g. Chinese) keep their own back-button label, so there it opens the editor's home.
-- The editors keep their own version history as files in hidden `.versions/` folders next to their
-  documents (e.g. `Spreadsheets/.versions/`). Files hides them, but the Office app's "Recent" list shows
-  them. Nextcloud's own file versions also apply.
+- Version history from before 0.5.0 left snapshot files in hidden `Spreadsheets/.versions/` and
+  `Documents/.versions*/` folders; they are no longer read or written and can be deleted.
 - Documents opens files it can't round-trip exactly as read-only (its own safety check).
 
 ## Develop

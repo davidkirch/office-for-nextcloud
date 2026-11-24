@@ -20,6 +20,14 @@ for e in "$@"; do
     [ -e "$p" ] || continue
     patch -s -p1 -N -d "$BUILD" < "$p" || { echo "$e: $(basename "$p") does not apply to this checkout" >&2; exit 1; }
   done
+  # Whole-file replacements (overrides/<name>/<path>), e.g. version history on Nextcloud's versions. Each must
+  # replace a file upstream still has; the build then fails on any export upstream's callers need and it lacks.
+  if [ -d "$APP/overrides/$e" ]; then
+    (cd "$APP/overrides/$e" && find . -type f) | while read -r f; do
+      [ -f "$BUILD/src/$e/$f" ] || { echo "$e: override $f replaces nothing upstream" >&2; exit 1; }
+      cp "$APP/overrides/$e/$f" "$BUILD/src/$e/$f"
+    done
+  fi
   # Speak of Nextcloud, in the source copy (before the build, so the hashed asset names change with the
   # text; rewriting built assets would leave browsers on their cached copies). Only the whole word "Puter":
   # identifiers like openFromPuter and lowercase puter.com URLs stay. The back buttons get one label the

@@ -1,0 +1,12 @@
+diff -ru a/src/spreadsheet/src/locales/en/versions.json b/src/spreadsheet/src/locales/en/versions.json
+--- a/src/spreadsheet/src/locales/en/versions.json	2026-11-24 03:24:10
++++ b/src/spreadsheet/src/locales/en/versions.json	2026-11-24 11:08:43
+@@ -6,7 +6,7 @@
+   "deleteFrom": "Delete the version from {when}",
+   "deleteMessage": "The version from {when} is removed for good.",
+   "deleteTitle": "Delete this version?",
+-  "hint": "{minutes, plural, one {A version is saved on its own about every # minute while you work. Restoring keeps a version of the current state first.} other {A version is saved on its own about every # minutes while you work. Restoring keeps a version of the current state first.}}",
++  "hint": "Nextcloud keeps a version every time the file is saved, and keeps every version you give a name. Restoring keeps a version of the current state first.",
+   "labelPlaceholder": "Label (optional), e.g. Before Q3 changes",
+   "metaLabelled": "{when} · {size}",
+   "none": "No versions yet. Save one now, or keep working and one will appear.",

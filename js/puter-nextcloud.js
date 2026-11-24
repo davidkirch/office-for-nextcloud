@@ -156,6 +156,7 @@
       return (await propfind(rel(path), 1)).slice(1);
     },
     async read(path) {
+      if (isVersionUrl(path)) return versions.read(path); // the editors read a version like any file
       const r = rel(path);
       const res = await dav('GET', r);
       const etag = res.headers.get('ETag');
@@ -196,6 +197,70 @@
   };
 
   for (const [k, f] of Object.entries(fs)) fs[k] = async (...args) => { await ready; return f(...args); };
+
+  /* ---------- Versions ----------
+   * The editors' version history runs on Nextcloud's own versions (build overrides replace their
+   * lib/versions.js): Nextcloud keeps a version on every save, follows the file through renames and
+   * moves, and expires old ones. A version is addressed by its DAV URL; only this user's are accepted. */
+  const versionsRoot = () => `${webroot}/remote.php/dav/versions/${encodeURIComponent(cfg.uid)}/versions/`;
+  const isVersionUrl = (p) => typeof p === 'string' && cfg.uid != null && p.startsWith(versionsRoot()) && !p.includes('..');
+  const VERSION_PROPS = `<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:nc="http://nextcloud.org/ns"><d:prop>
+    <d:getlastmodified/><d:getcontentlength/><nc:version-label/><nc:version-author/></d:prop></d:propfind>`;
+  const davAt = async (url, method, { headers = {}, body } = {}) => {
+    const res = await fetch(url, { method, body, credentials: 'same-origin', headers: { requesttoken: cfg.requesttoken, ...headers } });
+    if (!res.ok) throw fail(`http_${res.status}`, `${method} version failed: ${res.status}`, res.status);
+    return res;
+  };
+  const versions = {
+    /** The file's versions, newest first: { path (DAV URL), at (ms), size, label, author, current }. */
+    async list(file) {
+      await ready;
+      const item = await fs.stat(file && typeof file === 'object' ? (file.uid ? { uid: file.uid } : file.path) : file);
+      const url = `${versionsRoot()}${encodeURIComponent(item.uid)}`;
+      const xml = await (await davAt(url, 'PROPFIND', { headers: { Depth: '1', 'Content-Type': 'application/xml' }, body: VERSION_PROPS })).text();
+      const doc = new DOMParser().parseFromString(xml, 'application/xml');
+      return [...doc.getElementsByTagNameNS('DAV:', 'response')].map((resp) => {
+        const href = resp.getElementsByTagNameNS('DAV:', 'href')[0].textContent;
+        const stamp = Number(href.replace(/\/$/, '').split('/').pop());
+        if (!Number.isFinite(stamp) || href.endsWith('/')) return null; // the collection itself
+        const prop = (ns, n) => resp.getElementsByTagNameNS(ns, n)[0]?.textContent ?? '';
+        return {
+          path: new URL(href, location.origin).pathname, at: stamp * 1000,
+          size: Number(prop('DAV:', 'getcontentlength')) || 0,
+          label: prop('http://nextcloud.org/ns', 'version-label'),
+          author: prop('http://nextcloud.org/ns', 'version-author'),
+          current: stamp === item.modified,
+        };
+      }).filter(Boolean).sort((a, b) => b.at - a.at);
+    },
+    async read(url) {
+      await ready;
+      if (!isVersionUrl(url)) throw fail('forbidden', 'Not a version of this user', 403);
+      return (await davAt(url, 'GET')).blob();
+    },
+    async label(url, label) {
+      await ready;
+      if (!isVersionUrl(url)) throw fail('forbidden', 'Not a version of this user', 403);
+      const text = String(label ?? '').replace(/[<&>]/g, (c) => ({ '<': '&lt;', '&': '&amp;', '>': '&gt;' })[c]);
+      await davAt(url, 'PROPPATCH', { headers: { 'Content-Type': 'application/xml' },
+        body: `<?xml version="1.0"?><d:propertyupdate xmlns:d="DAV:" xmlns:nc="http://nextcloud.org/ns"><d:set><d:prop><nc:version-label>${text}</nc:version-label></d:prop></d:set></d:propertyupdate>` });
+    },
+    /**
+     * Name the version the file is now (its last save): Nextcloud's way of "save a version now". `replace: false`
+     * (the editors' own labels, like "Before restore") keeps a name the user already gave that version.
+     */
+    async labelCurrent(file, label, { replace = true } = {}) {
+      const current = (await versions.list(file)).find((v) => v.current);
+      if (!current || !label || (current.label && !replace)) return current;
+      await versions.label(current.path, label);
+      return { ...current, label };
+    },
+    async remove(url) {
+      await ready;
+      if (!isVersionUrl(url)) throw fail('forbidden', 'Not a version of this user', 403);
+      await davAt(url, 'DELETE');
+    },
+  };
 
   /** puter.kv -> per-user Nextcloud preferences (KvController). Values travel as JSON strings. */
   async function kv(method, key, value) {
@@ -311,6 +376,7 @@
       async del(k) { await kv('DELETE', k); return true; },
     },
     fs,
+    nextcloud: { versions }, // not part of Puter's SDK: used by the build's versions.js overrides
     ui: {
       setWindowTitle(t) { document.title = t; },
       showOpenFilePicker({ multiple = false, accept = [] } = {}) {

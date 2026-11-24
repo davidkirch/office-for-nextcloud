@@ -16,6 +16,12 @@ async function fakeFetch(url, { method = 'GET', headers = {}, body } = {}) {
 	log.push({ method, path: u.pathname, headers })
 	if (u.pathname === '/nc/index.php/csrftoken') return Response.json({ token: 'tok' })
 	if (u.pathname.startsWith('/nc/ocs/')) return Response.json({ ocs: { data: { id: 'admin', 'display-name': 'Admin' } } })
+	if (u.pathname === '/nc/remote.php/dav/' && method === 'SEARCH') return new Response(multistatus('Budget.xlsx', files.get('Budget.xlsx')), { status: 207 })
+	if (u.pathname === '/nc/remote.php/dav/versions/admin/versions/42' && method === 'PROPFIND') {
+		const v = (t, label) => `<d:response><d:href>/nc/remote.php/dav/versions/admin/versions/42/${t}</d:href><d:propstat><d:prop><d:getcontentlength>9</d:getcontentlength><nc:version-label>${label}</nc:version-label><nc:version-author>admin</nc:version-author></d:prop></d:propstat></d:response>`
+		return new Response(`<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:nc="http://nextcloud.org/ns"><d:response><d:href>/nc/remote.php/dav/versions/admin/versions/42/</d:href></d:response>${v(100, '')}${v(300, 'Mine')}${v(200, '')}</d:multistatus>`, { status: 207 })
+	}
+	if (u.pathname.startsWith('/nc/remote.php/dav/versions/admin/versions/42/') && method === 'GET') return new Response('old')
 	if (u.pathname === '/nc/index.php/apps/puteroffice/kv') {
 		if (method === 'PUT') { const { key, value } = JSON.parse(body); prefs.set(key, value); return Response.json({ ok: true }) }
 		const key = u.searchParams.get('key')
@@ -61,6 +67,14 @@ assert.equal(files.get('Budget.xlsx').body, 'theirs')
 await assert.rejects(puter.fs.write('Budget.xlsx', new Blob(['x']), { overwrite: false }), { code: 'item_with_same_name_exists' })
 const copy = await puter.fs.write('Budget.xlsx', new Blob(['x']), { dedupeName: true, createMissingParents: true })
 assert.equal(copy.path, '/admin/Budget (1).xlsx')
+
+// Versions are Nextcloud's: newest first, the current one marked; a version reads like a file, but only this user's.
+const vs = await puter.nextcloud.versions.list({ uid: '42' })
+assert.equal(JSON.stringify(vs.map((v) => [v.at, v.label])), JSON.stringify([[300000, 'Mine'], [200000, ''], [100000, '']]))
+assert.equal(vs.filter((v) => v.current).length, 0) // the fake file's mtime (0) matches none
+assert.equal(await (await puter.fs.read(vs[1].path)).text(), 'old')
+await assert.rejects(puter.nextcloud.versions.read('/nc/remote.php/dav/versions/bob/versions/7/1'), { code: 'forbidden' })
+await assert.rejects(puter.nextcloud.versions.remove('/nc/remote.php/dav/versions/admin/versions/../../bob/x'), { code: 'forbidden' })
 
 // Settings round-trip as JSON through the server, with the request token.
 assert.equal(await puter.kv.get('spreadsheet:settings:v1'), null)
