@@ -376,7 +376,27 @@
       async del(k) { await kv('DELETE', k); return true; },
     },
     fs,
-    nextcloud: { versions }, // not part of Puter's SDK: used by the build's versions.js overrides
+    // Not part of Puter's SDK: used by the build's overrides and patches.
+    nextcloud: {
+      versions,
+      /**
+       * Nextcloud's own sharing for a file, in a popup of Files whose sidebar opens on Sharing (src/files.js
+       * reads ?puteroffice-share). The popup opens at once, inside the click: `path` may be a promise (a file
+       * saved first), and a null path closes it again.
+       */
+      share(path) {
+        const popup = window.open('about:blank', 'puteroffice-share', 'popup,width=560,height=820');
+        // Never navigate the editor itself away: that would skip its close flow and any unsaved edits.
+        if (!popup) return alert('Allow pop-ups for this site to share the file with Nextcloud.');
+        (async () => {
+          const p = await path;
+          if (!p) return popup.close();
+          const item = await fs.stat(p);
+          const dir = `/${parent(rel(item.path))}`;
+          popup.location.href = `${webroot}/index.php/apps/files/files?dir=${encodeURIComponent(dir).replace(/%2F/g, '/')}&puteroffice-share=${encodeURIComponent(item.uid)}`;
+        })().catch((e) => { popup.close(); console.error('[puteroffice] share', e); });
+      },
+    },
     ui: {
       setWindowTitle(t) { document.title = t; },
       showOpenFilePicker({ multiple = false, accept = [] } = {}) {

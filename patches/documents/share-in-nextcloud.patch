@@ -1,0 +1,11 @@
+diff -ru a/src/documents/src/views/editor.js b/src/documents/src/views/editor.js
+--- a/src/documents/src/views/editor.js	2026-11-24 03:24:10
++++ b/src/documents/src/views/editor.js	2026-11-24 11:15:19
+@@ -1092,6 +1092,7 @@
+     versionHistory: cloud && versioning.enabled ? () => backstage.open('info', { scrollTo: 'bs-versions' }) : null,
+     publishWeb: cloud && publishing.enabled && P.canHost() ? () => backstage.open('share') : null,
+     shareItems: cloud ? () => [
++      ...(globalThis.puter?.nextcloud?.share ? [{ label: 'Share in Nextcloud…', icon: 'share', disabled: !doc.path, onSelect: () => globalThis.puter.nextcloud.share(doc.path) }] : []),
+       ...(publishing.enabled && P.canHost() ? [{ label: 'Publish to the Web…', icon: 'share', disabled: !engine || failed, onSelect: () => backstage.open('share') }] : []),
+       { label: 'Send a Copy (.docx)', icon: 'download', disabled: !engine || failed, onSelect: download },
+       { label: 'Send as PDF', icon: 'pdf', disabled: !engine || failed, onSelect: () => savePdf() },

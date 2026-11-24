@@ -26,6 +26,9 @@ Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` s
   `.build/`), applies `patches/<name>/*.patch` (the build stops if one no longer applies), and rewords
   "Puter" to "Nextcloud" before Vite hashes the assets. Patches today: Documents' Open… / Ctrl+O use the
   Nextcloud dialog instead of the device's; Presentation shows no "Ask AI" without an AI service.
+- Share (Documents' Share menu, Spreadsheet's Share button, a Share button added to Presentation) opens
+  Nextcloud's own sharing: a popup of Files with the file's sidebar on Sharing (`?puteroffice-share=<fileid>`,
+  handled in `src/files.js`).
 - Each editor's top-left back button reads "Back to Files": it runs the editor's own close flow (saves
   pending edits, asks when that fails) and returns to the document's folder in Files.
 - Saves use `If-Match`, so a file changed elsewhere is never silently overwritten.

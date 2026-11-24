@@ -1,0 +1,13 @@
+diff -ru a/src/presentation/src/main.js b/src/presentation/src/main.js
+--- a/src/presentation/src/main.js	2026-11-24 03:24:10
++++ b/src/presentation/src/main.js	2026-11-24 11:15:19
+@@ -3881,6 +3881,9 @@
+         { class: "header-right topbar-actions" },
+         commandSearch(),
+         saveButton(),
++        globalThis.puter?.nextcloud?.share
++          ? button("Share", "Link", () => globalThis.puter.nextcloud.share(doc?.path || saveCloud().then(() => doc?.path)), "secondary share-button")
++          : null,
+         assistantToggle(),
+         button("Present", "Play", run(present), "primary present-button", {
+           "data-tip-title": "Present (F5)",

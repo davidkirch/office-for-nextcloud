@@ -21,6 +21,19 @@ const EDITORS = {
 	},
 }
 
+// The editors' Share opens Files at the file's folder with ?puteroffice-share=<fileid> (js/puter-nextcloud.js):
+// open that file's sidebar on Sharing, through Files' own "Sharing options" action on its row.
+// ponytail: clicks the row's inline action; NC 35 has no public API to open the sidebar on a tab.
+const shareId = new URLSearchParams(window.location.search).get('puteroffice-share')
+if (shareId && /^\d+$/.test(shareId)) {
+	const started = Date.now()
+	const timer = setInterval(() => {
+		const action = document.querySelector(`tr[data-cy-files-list-row-fileid="${shareId}"] [data-cy-files-list-row-action="sharing-status"]`)
+		if (action) action.click()
+		if (action || Date.now() - started > 15000) clearInterval(timer)
+	}, 250)
+}
+
 for (const [editor, { mimes, icon }] of Object.entries(EDITORS)) {
 	registerFileAction({
 		id: `puteroffice-${editor}`,
