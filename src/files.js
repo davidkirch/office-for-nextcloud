@@ -1,5 +1,6 @@
 import { registerFileAction, DefaultType } from '@nextcloud/files'
 import { generateUrl } from '@nextcloud/router'
+import { getSharingToken, isPublicShare } from '@nextcloud/sharing/public'
 
 // "New …" entries come from lib/Listener/TemplateListener.php (Nextcloud's template API), which also
 // lists them in the Office app. This file only opens the editors.
@@ -43,8 +44,11 @@ for (const [editor, { mimes, icon }] of Object.entries(EDITORS)) {
 		order: -10,
 		enabled: ({ nodes }) => nodes.length === 1 && mimes.includes(nodes[0].mime),
 		async exec({ nodes }) {
-			// The editor page (EditorController): Nextcloud's header, the editor, and Files' sidebar beside it.
-			window.location.href = `${generateUrl('/apps/puteroffice/edit')}?fileId=${nodes[0].fileid}`
+			// A public link's page: the public editor (PublicEditorController), the file's path within the share.
+			// Signed in: the editor page (EditorController), Nextcloud's header and Files' sidebar beside the editor.
+			window.location.href = isPublicShare()
+				? `${generateUrl('/apps/puteroffice/s/{token}', { token: getSharingToken() })}?path=${encodeURIComponent(nodes[0].path)}`
+				: `${generateUrl('/apps/puteroffice/edit')}?fileId=${nodes[0].fileid}`
 			return null
 		},
 	})

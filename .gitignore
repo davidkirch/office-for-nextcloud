@@ -2,5 +2,6 @@
 node_modules/
 editors/*
 !editors/.htaccess
-js/puteroffice-files.mjs
 .build/
+js/puteroffice-*.mjs
+js/chunks/

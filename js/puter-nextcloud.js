@@ -19,14 +19,25 @@
  */
 (() => {
   const webroot = location.pathname.split('/puteroffice/editors/')[0].replace(/\/[^/]*$/, '');
-  const launch = new URLSearchParams(location.search).get('path');
-  const cfg = { webroot };
+  const params = new URLSearchParams(location.search);
+  const launch = params.get('path');
+  // A public link (PublicEditorController): read and write through the share's public WebDAV, as a guest.
+  const shareToken = /^[A-Za-z0-9]+$/.test(params.get('share') || '') ? params.get('share') : null;
+  // A file link is the one file: its WebDAV root stands for it, under the file's own name (`launch`).
+  const shareFile = shareToken && params.get('file') === '1' ? String(launch || '').replace(/^\/+/, '') || null : null;
+  const cfg = { webroot, ...(shareToken ? { uid: 'share' } : {}) };
   let DAV;
   // rel path -> etag of the version this page last saw (read, stat or wrote). The editors stat before an
   // explicit "overwrite theirs", so that still goes through; a change landing after that is refused.
   const etags = new Map();
 
   const ready = (async () => {
+    if (shareToken) {
+      const tok = await fetch(`${webroot}/index.php/csrftoken`, { credentials: 'same-origin' });
+      Object.assign(cfg, { requesttoken: (await tok.json()).token, displayName: 'Guest', email: '' });
+      DAV = `${webroot}/public.php/dav/files/${shareToken}`;
+      return;
+    }
     const [tok, me] = await Promise.all([
       fetch(`${webroot}/index.php/csrftoken`, { credentials: 'same-origin' }),
       fetch(`${webroot}/ocs/v2.php/cloud/user?format=json`, { credentials: 'same-origin', headers: { 'OCS-APIRequest': 'true' } }),
@@ -54,7 +65,11 @@
     const dir = `/${current ? parent(current) : ''}`;
     if (host()) return host().close(dir);
     // Literal slashes in dir: Files' router mangles %2F into a doubled /apps/files/index.php/… address.
-    location.href = `${webroot}/index.php/apps/files/files?dir=${encodeURIComponent(dir).replace(/%2F/g, '/')}`;
+    const where = `?dir=${encodeURIComponent(dir).replace(/%2F/g, '/')}`;
+    // The whole page, also from inside the public editor's iframe: back to the share's page, or to Files.
+    window.top.location.href = shareToken
+      ? `${webroot}/index.php/s/${shareToken}${shareFile ? '' : where}`
+      : `${webroot}/index.php/apps/files/files${where}`;
   };
   document.addEventListener('click', (e) => {
     const b = e.target.closest?.('button, a, [role=menuitem]');
@@ -76,7 +91,7 @@
     return p.split('/').filter(Boolean).join('/');
   }
   const puterPath = (r) => `/${cfg.uid}${r ? `/${r}` : ''}`;
-  const url = (r) => `${DAV}/${r.split('/').map(encodeURIComponent).join('/')}`;
+  const url = (r) => (shareFile && r === shareFile ? DAV : `${DAV}/${r.split('/').map(encodeURIComponent).join('/')}`);
   const parent = (r) => r.split('/').slice(0, -1).join('/');
 
   async function dav(method, r, { headers = {}, body, ok = [] } = {}) {
@@ -104,7 +119,8 @@
     const davPath = decodeURIComponent(new URL(DAV, location.origin).pathname);
     return [...doc.getElementsByTagNameNS('DAV:', 'response')].map((resp) => {
       const href = decodeURIComponent(resp.getElementsByTagNameNS('DAV:', 'href')[0].textContent);
-      const r = href.slice(href.indexOf(davPath) + davPath.length).split('/').filter(Boolean).join('/');
+      const inShare = href.slice(href.indexOf(davPath) + davPath.length).split('/').filter(Boolean).join('/');
+      const r = shareFile && !inShare ? shareFile : inShare; // a file link's root is the file
       const prop = (ns, n) => resp.getElementsByTagNameNS(ns, n)[0]?.textContent ?? null;
       const isDir = resp.getElementsByTagNameNS('DAV:', 'collection').length > 0;
       const etag = prop('DAV:', 'getetag');
@@ -218,6 +234,7 @@
     /** The file's versions, newest first: { path (DAV URL), at (ms), size, label, author, current }. */
     async list(file) {
       await ready;
+      if (shareToken) return []; // a public link's guest sees no version history
       const item = await fs.stat(file && typeof file === 'object' ? (file.uid ? { uid: file.uid } : file.path) : file);
       const url = `${versionsRoot()}${encodeURIComponent(item.uid)}`;
       const xml = await (await davAt(url, 'PROPFIND', { headers: { Depth: '1', 'Content-Type': 'application/xml' }, body: VERSION_PROPS })).text();
@@ -268,6 +285,14 @@
   /** puter.kv -> per-user Nextcloud preferences (KvController). Values travel as JSON strings. */
   async function kv(method, key, value) {
     await ready;
+    if (shareToken) { // a public link's guest has no Nextcloud preferences: this browser keeps them
+      const k = `puteroffice:guest:${key}`;
+      try {
+        if (method === 'GET') return { value: localStorage.getItem(k) };
+        if (method === 'PUT') localStorage.setItem(k, JSON.stringify(value)); else localStorage.removeItem(k);
+      } catch { if (method === 'GET') return { value: null }; }
+      return { ok: true };
+    }
     const q = method === 'PUT' ? '' : `?key=${encodeURIComponent(key)}`;
     const res = await fetch(`${webroot}/index.php/apps/puteroffice/kv${q}`, {
       method, credentials: 'same-origin',
@@ -368,7 +393,7 @@
    * provider the admin configured). Exists only when that task type is available: the editors show their
    * AI features when puter.ai.chat exists. Replies come whole (not streamed); the editors accept that. */
   // ponytail: a synchronous request at load, because the editors decide at first render whether there is AI.
-  const aiAvailable = (() => {
+  const aiAvailable = !shareToken && (() => { // no AI for a public link's guest
     try {
       const x = new XMLHttpRequest();
       x.open('GET', `${webroot}/index.php/apps/puteroffice/ai`, false);
@@ -449,7 +474,11 @@
       isSignedIn: () => true,
       signIn: async () => true,
       signOut() {},
-      getUser: async () => { await ready; return { username: cfg.uid, uuid: cfg.uid, email: cfg.email || '', display_name: cfg.displayName }; },
+      getUser: async () => {
+        await ready;
+        const name = shareToken ? cfg.displayName : cfg.uid; // a public link's visitor is "Guest", not the path prefix
+        return { username: name, uuid: name, email: cfg.email || '', display_name: cfg.displayName };
+      },
     },
     kv: {
       async get(k) { const { value } = await kv('GET', k); return value === null ? null : JSON.parse(value); },
@@ -497,4 +526,6 @@
       },
     },
   };
+  // A public link's guest cannot share: no Share buttons (the patches check for this function).
+  if (shareToken) delete window.puter.nextcloud.share;
 })();

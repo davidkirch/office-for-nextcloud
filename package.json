@@ -11,7 +11,8 @@
   },
   "dependencies": {
     "@nextcloud/files": "4.1.1",
-    "@nextcloud/router": "^3.0.1"
+    "@nextcloud/router": "^3.0.1",
+    "@nextcloud/sharing": "^0.4.0"
   },
   "devDependencies": {
     "jsdom": "^27.4.0",

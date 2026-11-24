@@ -31,6 +31,10 @@ Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` s
   beside it. Share (Documents' Share menu, Spreadsheet's Share button, a Share button added to Presentation)
   opens that sidebar on Sharing; Back to Files goes to the document's folder. An editor opened on its own
   (`editors/<name>/index.html?path=…`) falls back to a popup of Files for sharing.
+- Public links: on a share's page (Files' public view) the same action opens `/apps/puteroffice/s/{token}`
+  (`PublicEditorController`, a `PublicShareController`: core's token and password checks). The editor reads
+  and writes through the share's public WebDAV as "Guest"; a file link opens straight in the editor. Guests
+  get no version history, Share or AI, and keep their settings in the browser.
 - AI (Presentation's assistant, Spreadsheet's and Documents' AI tools) runs through Nextcloud's task
   processing: `lib/Controller/AiController.php` runs `core:text2text:chatwithtools` synchronously with
   whatever provider the admin configured (e.g. Assistant + OpenAI/LocalAI integration). Without one, the

@@ -23,6 +23,7 @@ class Application extends App implements IBootstrap {
 
 	public function register(IRegistrationContext $context): void {
 		$context->registerEventListener(LoadAdditionalScriptsEvent::class, LoadFilesScripts::class);
+		$context->registerEventListener(\OCA\Files_Sharing\Event\BeforeTemplateRenderedEvent::class, LoadFilesScripts::class);
 		$context->registerEventListener(RegisterTemplateCreatorEvent::class, TemplateListener::class);
 		$context->registerEventListener(FileCreatedFromTemplateEvent::class, TemplateListener::class);
 	}
