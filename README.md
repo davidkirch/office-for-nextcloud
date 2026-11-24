@@ -21,6 +21,12 @@ Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` s
 - `dev/stamp-shim.sh` versions the shim URL (`?v=<hash>`) in each editor; the editors' `index.html` is
   served `no-cache`. Nextcloud caches `.js` for 6 months, so an unversioned shim never updates.
 - `editors/<name>/`: the built editor, served statically. Opened as `index.html?path=/Folder/file.xlsx`.
+- `dev/build-editors.sh` builds each editor from the everything checkout's committed `HEAD` (copied to
+  `.build/`), applies `patches/<name>/*.patch` (the build stops if one no longer applies), and rewords
+  "Puter" to "Nextcloud" before Vite hashes the assets. Patches today: Documents' Open… / Ctrl+O use the
+  Nextcloud dialog instead of the device's.
+- Each editor's top-left back button reads "Back to Files": it runs the editor's own close flow (saves
+  pending edits, asks when that fails) and returns to the document's folder in Files.
 - Saves use `If-Match`, so a file changed elsewhere is never silently overwritten.
 - New files land in the editors' own folders in the user's home: `Spreadsheets/`, `Documents/`, `Presentations/`.
 - `editors/.htaccess` lets Apache serve file types outside Nextcloud's static whitelist (`.dic`, `.json`, …).
@@ -28,7 +34,9 @@ Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` s
 
 ## Known issues
 
-- The editors still say "Puter" in places ("Saved to Puter").
+- Documents' File › Close and Spreadsheet's/Presentation's home screens are still reachable and show the
+  editors' own file lists; "Back to Files" is the way out to Nextcloud.
+- Translated UIs (e.g. Chinese) keep their own back-button label, so there it opens the editor's home.
 - Presentation always shows its AI assistant; sending a message only shows "AI service is not available"
   (no `puter.ai` yet, so nothing leaves the page). Phase 3 maps it to Nextcloud Assistant.
 - Documents opens files it can't round-trip exactly as read-only (its own safety check).

@@ -3,3 +3,4 @@ node_modules/
 editors/*
 !editors/.htaccess
 js/puteroffice-files.mjs
+.build/

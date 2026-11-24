@@ -1,0 +1,49 @@
+diff -ru a/src/documents/src/views/backstage.js b/src/documents/src/views/backstage.js
+--- a/src/documents/src/views/backstage.js	2026-11-24 10:42:39
++++ b/src/documents/src/views/backstage.js	2026-11-24 10:42:57
+@@ -122,8 +122,8 @@
+     }).catch(() => { if (stillShowing(request)) list.replaceChildren(el('p.bs-muted', {}, 'Could not load recent documents.')); });
+     return [...heading('Open'),
+       el('section.bs-section', {}, el('div.bs-tiles', {},
+-        tile('Browse this device…', 'folderOpen', act(() => api.openDocument()), { hint: '.docx, .hwp, Markdown, HTML or text', primary: true }),
+-        api.openFromCloud ? tile('Browse Puter…', 'folderOpen', act(() => api.openFromCloud()), { hint: 'Any document in your Puter files' }) : null,
++        api.openFromCloud ? tile('Browse Puter…', 'folderOpen', act(() => api.openFromCloud()), { hint: 'Any document in your Puter files', primary: true }) : null,
++        tile('Browse this device…', 'folderOpen', act(() => api.openDocument()), { hint: '.docx, .hwp, Markdown, HTML or text', primary: !api.openFromCloud }),
+         api.goHome ? tile('All documents', 'home', act(() => api.goHome()), { hint: local ? 'The documents screen' : 'Your documents on Puter' }) : null)),
+       api.recentDocuments ? el('section.bs-section', {}, el('h2', {}, 'Recent'), list) : null];
+   }
+diff -ru a/src/documents/src/views/editor.js b/src/documents/src/views/editor.js
+--- a/src/documents/src/views/editor.js	2026-11-24 10:42:39
++++ b/src/documents/src/views/editor.js	2026-11-24 10:42:57
+@@ -1279,7 +1279,7 @@
+       paragraphGeometry, paragraphBorders, paragraphShading, insertTab, pageSetup, pageBreak, pageBreakBefore,
+       paginationTools: paginationTools.map(t => t.button), exportButton, printButton, saveButton, templateButton, zoom, textMode },
+     rulers: { get visible() { return rulers?.visible ?? true; }, toggle: () => rulers?.toggle(), get unit() { return rulers?.unit ?? 'in'; }, setUnit: unit => rulers?.setUnit(unit) },
+-    actions: { loadFontFiles: () => { if (engine) { const fontEditor = engine; fontPopover = openFontFiles({ anchor: document.activeElement, onFontsAvailable: () => refreshAvailableFonts(fontEditor) }); } }, closeFind: () => finder.close(), closeOutline: () => { outlinePanel.hide(); outline.setAttribute('aria-expanded', 'false'); }, openSearch, goHome: () => goHome?.(), newDocument: () => newDoc?.(), openDocument: () => openInput.click(),
++    actions: { loadFontFiles: () => { if (engine) { const fontEditor = engine; fontPopover = openFontFiles({ anchor: document.activeElement, onFontsAvailable: () => refreshAvailableFonts(fontEditor) }); } }, closeFind: () => finder.close(), closeOutline: () => { outlinePanel.hide(); outline.setAttribute('aria-expanded', 'false'); }, openSearch, goHome: () => goHome?.(), newDocument: () => newDoc?.(), openDocument: () => (openFromCloud ? openFromCloud() : openInput.click()),
+       selectAll: () => { if (engine) { engine.finishComposition(); engine.model.select(0, engine.model.text.length); engine.focus(); update(); } },
+       clipboardState, cut: () => copyText(true), copy: () => copyText(false), paste: pasteText, pastePlain: pastePlainText, hasDocument: () => !!engine && !failed,
+       engine: () => engine, searchDocument: text => { if (!engine) return; openSearch(); outlinePanel.setSearch(text); editCommands.setSearchQuery(text); } },
+@@ -1291,10 +1291,12 @@
+       zoomLabel: el('label.canvas-zoom', {}, el('span.visually-hidden', {}, 'Zoom '), zoom) },
+     help: el('span.visually-hidden', { id: 'canvas-input-help' }, `Tab moves between table cells · Escape then Tab to leave · ${MOD_KEY}+Enter page break · Shift+Enter line break`) });
+   try { if (localStore()?.getItem(STATUS_HIDDEN) === '1') statusBar.el.hidden = true; } catch { /* storage unavailable */ }
++  // Open… and Mod+O open from the cloud drive when there is one; "Browse this device…" stays in File › Open.
++  const openFromCloud = cloud && P.canPickFiles() ? async () => { if (session.signedOut && !await session.signIn()) return; const picked = await P.pickFile({ accept: P.OPEN_EXTENSIONS }); if (picked && !destroyed) openPath?.(picked.path); } : null;
+   backstage = createBackstage({ local, title: () => title.value, focusEditor: () => engine?.focus(),
+     newDocument: () => newDoc?.(), newFromTemplate: newFromTemplate ? id => newFromTemplate(id) : null, customTemplates: cloud ? () => listCustomTemplates() : null,
+     openDocument: () => openInput.click(), openPath: path => openPath?.(path), goHome: () => goHome?.(), recentDocuments: editorCommands.recentDocuments,
+-    openFromCloud: cloud && P.canPickFiles() ? async () => { if (session.signedOut && !await session.signIn()) return; const picked = await P.pickFile({ accept: P.OPEN_EXTENSIONS }); if (picked && !destroyed) openPath?.(picked.path); } : null,
++    openFromCloud,
+     readOnly: () => !engine || failed || !!pkg?.readOnly,
+     properties: () => (pkg ? pkg.coreProperties : {}),
+     setProperties: patch => { if (!pkg || pkg.readOnly || failed) return false; pkg.coreAuthor = session.username || pkg.coreAuthor; const changed = pkg.setCoreProperties(patch); if (changed) { doc.changed(); updateStatus(); } return changed; },
+@@ -1432,7 +1434,7 @@
+     'format.paragraph': () => { if (editorCommands.paragraphDialog && engine) return editorCommands.paragraphDialog(); if (paragraphGeometry.disabled) return false; paragraphGeometry.click(); },
+     'view.focus': () => (engine ? editorCommands.focusMode() : false),
+     'format.styles': () => (editorCommands.stylesPane ? editorCommands.stylesPane() : false),
+-    'file.open': () => openInput.click(), 'file.saveAs': () => backstage.open('save'),
++    'file.open': () => (openFromCloud ? openFromCloud() : openInput.click()), 'file.saveAs': () => backstage.open('save'),
+     'app.preferences': () => openPreferencesDialog(), 'app.search': () => chrome.focusSearch(), 'view.ribbon': () => chrome.ribbonModes?.toggle(),
+     'app.menubar': () => chrome.focusMenubar(),
+     'view.nextRegion': () => cycleRegions(root, { step: 1, focusDocument: () => engine?.focus() }),

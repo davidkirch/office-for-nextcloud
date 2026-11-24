@@ -3,9 +3,10 @@
  *
  * The editors only ever talk to the global `puter` (see src/lib/puter.js /
  * src/cloud.js in HeyPuter/everything). This file implements the slice of it
- * they use: fs over WebDAV, auth from the Nextcloud session, kv in
- * localStorage, and "Open with" launches. Anything left out (ai, workers,
- * hosting, sharing, pickers) the editors feature-detect and hide.
+ * they use: fs over WebDAV, auth from the Nextcloud session, kv in user
+ * preferences, Open/Save dialogs, "Open with" launches and closing back to
+ * Files. Anything left out (ai, workers, hosting, sharing) the editors
+ * feature-detect and hide.
  *
  * Paths: Puter speaks `/<user>/<path>` (absolute) or `<path>` (relative to the
  * app's data folder). Both map to the user's Nextcloud home, so a relative
@@ -38,6 +39,28 @@
     Object.assign(cfg, { requesttoken: (await tok.json()).token, uid: user.id, displayName: user['display-name'] || user.id, email: user.email });
     DAV = `${webroot}/remote.php/dav/files/${encodeURIComponent(cfg.uid)}`;
   })();
+
+  /* ---------- Back to Nextcloud ----------
+   * Leaving goes to the Files folder of the document last opened or saved. The build gives each editor's back
+   * button one label (BACK); a click on it closes the way the Puter desktop's window button does: the editor's
+   * onWindowClose handler saves what is pending (asking when that fails), then calls puter.exit(). */
+  const BACK = 'Back to Files';
+  let current = launch ? rel(launch) : null;
+  const noteDocument = (r) => { if (!/(^|\/)\./.test(r)) current = r; }; // not .versions/… and the like
+  let onClose = null;
+  const exit = () => {
+    const dir = `/${current ? parent(current) : ''}`;
+    // Literal slashes in dir: Files' router mangles %2F into a doubled /apps/files/index.php/… address.
+    location.href = `${webroot}/index.php/apps/files/files?dir=${encodeURIComponent(dir).replace(/%2F/g, '/')}`;
+  };
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest?.('button, a, [role=menuitem]');
+    const label = (b?.getAttribute('aria-label') || b?.getAttribute('title') || b?.textContent || '').trim();
+    if (!label.startsWith(BACK)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (onClose) onClose(); else exit();
+  }, true);
 
   const fail = (code, message, status) => Object.assign(new Error(message), { code, status });
   const notFound = (p) => fail('subject_does_not_exist', `${p} does not exist`, 404);
@@ -137,6 +160,7 @@
       const res = await dav('GET', r);
       const etag = res.headers.get('ETag');
       if (etag) etags.set(r, etag);
+      noteDocument(r);
       return res.blob();
     },
     async write(path, data, opts = {}) {
@@ -150,6 +174,7 @@
       const body = data instanceof Blob ? data : new Blob([data ?? '']);
       if (body.type) headers['Content-Type'] = body.type;
       await dav('PUT', r, { headers, body });
+      noteDocument(r);
       return (await propfind(r, 0))[0];
     },
     async mkdir(path, opts = {}) {
@@ -273,6 +298,7 @@
   window.puter = {
     env: 'app', // the editors' "inside a desktop" mode: no sign-in/out, window title follows the file
     appID: 'puteroffice',
+    exit,
     auth: {
       isSignedIn: () => true,
       signIn: async () => true,
@@ -293,6 +319,7 @@
       showSaveFilePicker(data, suggestedName) {
         return cancellable(picker({ title: 'Save as', save: { data, name: suggestedName } }));
       },
+      onWindowClose(handler) { onClose = handler; },
       onLaunchedWithItems(cb) {
         if (launch) fs.stat(launch).then((it) => cb([it]), (e) => console.error('[puteroffice] launch file', e));
       },

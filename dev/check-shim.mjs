@@ -77,6 +77,17 @@ pickerDoc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape' 
 assert.equal(await pick.undefinedOnCancel, undefined)
 assert.equal(dom.window.document.querySelector('iframe'), null)
 
+// "Back to Files" runs the editor's close handler (which saves, then calls puter.exit), not the editor's own click.
+let closed = 0, ownClick = 0
+puter.ui.onWindowClose(() => closed++)
+const back = dom.window.document.createElement('button')
+back.setAttribute('aria-label', 'Back to Files')
+back.addEventListener('click', () => ownClick++)
+dom.window.document.body.append(back)
+back.click()
+assert.deepEqual([closed, ownClick], [1, 0])
+assert.equal(typeof puter.exit, 'function')
+
 // The webroot comes from our own URL, never the query string.
 assert.ok(log.every((r) => r.path.startsWith('/nc/')))
 console.log('shim ok')
