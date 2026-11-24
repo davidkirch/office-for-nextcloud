@@ -1,0 +1,55 @@
+diff -ru a/src/documents/src/collab/live.js b/src/documents/src/collab/live.js
+--- a/src/documents/src/collab/live.js	2026-11-24 12:03:20
++++ b/src/documents/src/collab/live.js	2026-11-24 12:03:20
+@@ -295,7 +295,7 @@
+   if (local) transport = new BroadcastRoom(room, { role: 'owner', initial, base: baseBytes, name });
+   else {
+     progress('Sharing the document…');
+-    await call(sdk(), link.server, { op: 'create', room, name, initial: encode(initial), base: encode(baseBytes) });
++    await call(sdk(), link.server, { op: 'create', room, name, path: doc.path, initial: encode(initial), base: encode(baseBytes) });
+     await rememberRoom(doc.path, link);
+     transport = workerTransport(link.server, room, null);
+   }
+diff -ru a/src/documents/src/views/collab.js b/src/documents/src/views/collab.js
+--- a/src/documents/src/views/collab.js	2026-11-24 12:03:20
++++ b/src/documents/src/views/collab.js	2026-11-24 12:03:20
+@@ -126,6 +126,9 @@
+     const me = user();
+     const commentGuard = api?.protectionGuard({ edit: 'comments', enforcement: true }, { name: me.name, email: me.name });
+     const fileText = engine.session?.body?.text;
++    // Nextcloud: whatever the file holds now, this tab has through the room (a later version was saved by another
++    // tab in it): stepping out of saving lets the election take over saving from there without a conflict.
++    if (globalThis.puter?.nextcloud?.takeOver) doc.setSaving?.(false);
+     live = new LiveSession({ engine, doc, client, link, user: me, baseAssets: baseAssets(), commentGuard,
+       onApplied: () => onChange(), onError: e => error(e) });
+     // Reopening a document it shared, the owner sees the room's state, which the file is then saved to. The room may lack
+@@ -179,7 +182,10 @@
+         // would be lost. A document shared before reads only until its room has been joined. One that never
+         // was opens for editing at once (the lookup started while the editor loaded).
+         const saved = await remembered;
+-        if (!saved?.server || !saved?.room || destroyed) return;
++        if (destroyed) return;
++        // Nextcloud: everyone who opens the file edits it together, in the room opened by whoever came first.
++        if ((!saved?.server || !saved?.room) && globalThis.puter?.nextcloud?.collab) { await ensureShared().catch(e => { if (e.status !== 403) throw e; }); return; } // 403: read-only, edits alone
++        if (!saved?.server || !saved?.room) return;
+         const release = holdEditing(editor());
+         let found;
+         for (;;) {
+@@ -252,6 +258,8 @@
+ 
+   function share() {
+     if (!editor()) return;
++    // Nextcloud: who can open the file is set in Nextcloud's sharing; everyone who opens it joins its room.
++    if (globalThis.puter?.nextcloud?.share) return globalThis.puter.nextcloud.share(doc.path);
+     dialog?.close();
+     dialog = openShareDialog({ live: () => live, local, documentName, ensureShared, emailInvitation, sendCopy, canEmail: canEmail(),
+       downloadCopy: format => (format === 'pdf' ? exportPdf(true) : exportDocx(true)), onClose: () => { dialog = null; queueMicrotask(() => editor()?.focus()); } });
+@@ -265,7 +273,7 @@
+     if (id === 'tools') return [{ separator: true }, { label: 'Share…', icon: 'share', disabled: !editor(), onSelect: share }, ...(live ? [{ label: 'Co-authors', icon: 'coauthors', items: people().map(p => ({ label: `${p.name}${p.me ? ' (you)' : ''}`, hint: roleLabel(p.role || 'editor'), disabled: p.me, onSelect: () => live?.follow(p.session) })) }] : [])];
+     return [];
+   }
+-  const shareItems = () => [
++  const shareItems = () => globalThis.puter?.nextcloud?.collab ? [] : [
+     { label: 'Invite People…', icon: 'invitePeople', disabled: !editor(), onSelect: share },
+     // Only the owner makes links to a document on Puter (the room refuses anyone else).
+     { label: 'Copy Link', icon: 'link', disabled: !editor() || readOnly() || (!!live && !live.local && !live.canManage), onSelect: async () => {

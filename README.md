@@ -41,6 +41,13 @@ Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` s
   editors' AI features stay hidden. Replies come whole, not streamed.
 - Each editor's top-left back button reads "Back to Files": it runs the editor's own close flow (saves
   pending edits, asks when that fails) and returns to the document's folder in Files.
+- Live co-editing (Documents): everyone who opens a `.docx` edits it together, with carets, names and
+  avatars. The first to open it starts a room from the file (`lib/Controller/CollabController.php`, tables
+  from `lib/Migration`); later openers join it. Access is the file's: who can change it edits, who can only
+  read it follows. One tab saves for everyone (the editor's own election); when it leaves, another takes
+  over. A room lasts while people are in it. The editor's collab client is unchanged: only its transport
+  (`overrides/documents/src/collab/api.js`, polling once a second) and room lookup (`room-memory.js`) are
+  Nextcloud's. Guests on public links edit alone.
 - Saves use `If-Match`, so a file changed elsewhere is never silently overwritten.
 - Version history is Nextcloud's: `overrides/<editor>/src/lib/versions.js` replace the editors' snapshot
   files with Nextcloud's versions (the shim's `puter.nextcloud.versions`). Every save is a version; a named
@@ -57,6 +64,9 @@ Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` s
 - Version history from before 0.5.0 left snapshot files in hidden `Spreadsheets/.versions/` and
   `Documents/.versions*/` folders; they are no longer read or written and can be deleted.
 - Documents opens files it can't round-trip exactly as read-only (its own safety check).
+- Live co-editing is Documents only so far; Spreadsheet has its own (operation-based) room protocol still
+  to port. Someone who leaves by closing the tab, without a goodbye, stays in others' avatars for up to 30 s,
+  and saving waits for them to drop out. A room's update log is not compacted (rooms last one session).
 
 ## Develop
 

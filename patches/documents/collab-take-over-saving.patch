@@ -1,0 +1,16 @@
+diff -ru a/src/documents/src/lib/doc.js b/src/documents/src/lib/doc.js
+--- a/src/documents/src/lib/doc.js	2026-11-24 11:59:52
++++ b/src/documents/src/lib/doc.js	2026-11-24 11:59:52
+@@ -248,7 +248,11 @@
+     if (this.writes === !!on) return;
+     // Taking over from the room's tab that wrote the file: its writes reached this copy through the room, so its
+     // time stamp on the file is no change from another window.
+-    if (on && takeOver && this.writes === false) this._remoteModified = null;
++    if (on && takeOver && this.writes === false) {
++      this._remoteModified = null;
++      // Nextcloud: the shim refuses writes over a version this page has not seen; this one it has, through the room.
++      if (this.path) globalThis.puter?.nextcloud?.takeOver?.(this.path);
++    }
+     this.writes = !!on;
+     if (!this.writes) { clearTimeout(this._timer); this._timer = null; this.savedVersion = this.version; this.status = 'saved'; this.error = null; }
+     // Who saves is part of what the status says ("Shared · saved by the owner"): it is told again either way.

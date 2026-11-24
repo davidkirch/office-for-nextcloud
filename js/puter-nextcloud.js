@@ -490,6 +490,24 @@
     nextcloud: {
       versions,
       /**
+       * This page takes over saving a co-edited file from the tab that saved it until now: that tab's writes are
+       * already in this copy (through the room), so its new version of the file is no conflict.
+       */
+      takeOver(path) { etags.delete(rel(path)); },
+      /**
+       * Live co-editing rooms (lib/Controller/CollabController.php), used by overrides/<editor>/src/collab/*.
+       * `input.path` (any Puter spelling) goes as the path in the user's home. Resolves the fetch Response.
+       */
+      collab(input, { keepalive = false } = {}) {
+        const send = () => fetch(`${webroot}/index.php/apps/puteroffice/collab`, {
+          method: 'POST', credentials: 'same-origin', keepalive,
+          body: JSON.stringify(input.path === undefined ? input : { ...input, path: rel(input.path) }),
+          headers: { requesttoken: cfg.requesttoken, 'Content-Type': 'application/json' },
+        });
+        // Synchronously once signed in: a goodbye sent as the page unloads gets no later turn to go out in.
+        return cfg.requesttoken ? send() : ready.then(send);
+      },
+      /**
        * Nextcloud's own sharing for a file: in the editor page, Files' sidebar beside the editor; opened on its
        * own, a popup of Files whose sidebar opens on Sharing (src/files.js reads ?puteroffice-share). The popup
        * opens at once, inside the click: `path` may be a promise (a file saved first); a null path closes it.
@@ -527,5 +545,5 @@
     },
   };
   // A public link's guest cannot share: no Share buttons (the patches check for this function).
-  if (shareToken) delete window.puter.nextcloud.share;
+  if (shareToken) { delete window.puter.nextcloud.share; delete window.puter.nextcloud.collab; } // ponytail: guests on public links edit alone
 })();
