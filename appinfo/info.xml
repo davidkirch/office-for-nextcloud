@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	  xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+	<id>puteroffice</id>
+	<name>Puter Office</name>
+	<summary>Edit spreadsheets, documents and presentations with the open-source Puter editors</summary>
+	<description>Opens office files in the Puter Spreadsheet, Documents and Presentation editors, right in the browser. Files stay in your Nextcloud.</description>
+	<version>0.1.0</version>
+	<licence>agpl</licence>
+	<author>David Kirchner</author>
+	<namespace>PuterOffice</namespace>
+	<category>office</category>
+	<dependencies>
+		<nextcloud min-version="35" max-version="35"/>
+	</dependencies>
+</info>
