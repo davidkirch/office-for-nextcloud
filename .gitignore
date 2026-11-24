@@ -1,4 +1,5 @@
 .docker/
 node_modules/
-editors/
+editors/*
+!editors/.htaccess
 js/puteroffice-files.mjs

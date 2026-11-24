@@ -3,7 +3,7 @@
 # Puter Office for Nextcloud
 
 Opens office files from Nextcloud Files in the [Puter](https://github.com/HeyPuter/everything) editors.
-Phase 0: Spreadsheet (`.xlsx`) only. Nextcloud 35.
+Spreadsheet (`.xlsx`), Documents (`.docx`) and Presentation (`.pptx`). Nextcloud 35.
 
 ## How it works
 
@@ -14,6 +14,16 @@ Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` s
 - `src/files.js` → `js/puteroffice-files.mjs`: the "Open with Puter" default action in Files.
 - `editors/<name>/`: the built editor, served statically. Opened as `index.html?path=/Folder/file.xlsx`.
 - Saves use `If-Match`, so a file changed elsewhere is never silently overwritten.
+- New files land in the editors' own folders in the user's home: `Spreadsheets/`, `Documents/`, `Presentations/`.
+- `editors/.htaccess` lets Apache serve file types outside Nextcloud's static whitelist (`.dic`, `.json`, …).
+  nginx needs nothing.
+
+## Known issues
+
+- The editors still say "Puter" in places ("Saved to Puter").
+- Presentation always shows its AI assistant; sending a message only shows "AI service is not available"
+  (no `puter.ai` yet, so nothing leaves the page). Phase 3 maps it to Nextcloud Assistant.
+- Documents opens files it can't round-trip exactly as read-only (its own safety check).
 
 ## Develop
 
