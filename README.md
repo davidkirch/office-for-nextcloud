@@ -26,9 +26,11 @@ Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` s
   `.build/`), applies `patches/<name>/*.patch` (the build stops if one no longer applies), and rewords
   "Puter" to "Nextcloud" before Vite hashes the assets. Patches: Open from Nextcloud (Documents), no "Ask AI" without an AI
   service (Presentation), Share in Nextcloud (all three), version help text (Spreadsheet, Documents).
-- Share (Documents' Share menu, Spreadsheet's Share button, a Share button added to Presentation) opens
-  Nextcloud's own sharing: a popup of Files with the file's sidebar on Sharing (`?puteroffice-share=<fileid>`,
-  handled in `src/files.js`).
+- Files opens a document in the editor page `/apps/puteroffice/edit?fileId=…` (`EditorController`,
+  `templates/editor.php`, `src/host.js`): Nextcloud's header, the editor in an iframe, and Files' own sidebar
+  beside it. Share (Documents' Share menu, Spreadsheet's Share button, a Share button added to Presentation)
+  opens that sidebar on Sharing; Back to Files goes to the document's folder. An editor opened on its own
+  (`editors/<name>/index.html?path=…`) falls back to a popup of Files for sharing.
 - AI (Presentation's assistant, Spreadsheet's and Documents' AI tools) runs through Nextcloud's task
   processing: `lib/Controller/AiController.php` runs `core:text2text:chatwithtools` synchronously with
   whatever provider the admin configured (e.g. Assistant + OpenAI/LocalAI integration). Without one, the

@@ -48,8 +48,11 @@
   let current = launch ? rel(launch) : null;
   const noteDocument = (r) => { if (!/(^|\/)\./.test(r)) current = r; }; // not .versions/… and the like
   let onClose = null;
+  /** The editor page around this editor (src/host.js), when the editor runs in its iframe; looked up late: it loads after us. */
+  const host = () => { try { return window.parent !== window ? window.parent.puterOfficeHost ?? null : null; } catch { return null; } };
   const exit = () => {
     const dir = `/${current ? parent(current) : ''}`;
+    if (host()) return host().close(dir);
     // Literal slashes in dir: Files' router mangles %2F into a doubled /apps/files/index.php/… address.
     location.href = `${webroot}/index.php/apps/files/files?dir=${encodeURIComponent(dir).replace(/%2F/g, '/')}`;
   };
@@ -458,11 +461,16 @@
     nextcloud: {
       versions,
       /**
-       * Nextcloud's own sharing for a file, in a popup of Files whose sidebar opens on Sharing (src/files.js
-       * reads ?puteroffice-share). The popup opens at once, inside the click: `path` may be a promise (a file
-       * saved first), and a null path closes it again.
+       * Nextcloud's own sharing for a file: in the editor page, Files' sidebar beside the editor; opened on its
+       * own, a popup of Files whose sidebar opens on Sharing (src/files.js reads ?puteroffice-share). The popup
+       * opens at once, inside the click: `path` may be a promise (a file saved first); a null path closes it.
        */
       share(path) {
+        if (host()) {
+          Promise.resolve(path).then((p) => p && fs.stat(p)).then((item) => item && host().share(`/${rel(item.path)}`))
+            .catch((e) => console.error('[puteroffice] share', e));
+          return;
+        }
         const popup = window.open('about:blank', 'puteroffice-share', 'popup,width=560,height=820');
         // Never navigate the editor itself away: that would skip its close flow and any unsaved edits.
         if (!popup) return alert('Allow pop-ups for this site to share the file with Nextcloud.');
@@ -476,7 +484,7 @@
       },
     },
     ui: {
-      setWindowTitle(t) { document.title = t; },
+      setWindowTitle(t) { document.title = t; host()?.title(t); },
       showOpenFilePicker({ multiple = false, accept = [] } = {}) {
         return cancellable(picker({ title: 'Open', accept }).then((it) => (it && multiple ? [it] : it)));
       },

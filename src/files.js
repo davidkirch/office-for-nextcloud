@@ -1,5 +1,5 @@
 import { registerFileAction, DefaultType } from '@nextcloud/files'
-import { generateFilePath } from '@nextcloud/router'
+import { generateUrl } from '@nextcloud/router'
 
 // "New …" entries come from lib/Listener/TemplateListener.php (Nextcloud's template API), which also
 // lists them in the Office app. This file only opens the editors.
@@ -43,7 +43,8 @@ for (const [editor, { mimes, icon }] of Object.entries(EDITORS)) {
 		order: -10,
 		enabled: ({ nodes }) => nodes.length === 1 && mimes.includes(nodes[0].mime),
 		async exec({ nodes }) {
-			window.location.href = `${generateFilePath('puteroffice', `editors/${editor}`, 'index.html')}?path=${encodeURIComponent(nodes[0].path)}`
+			// The editor page (EditorController): Nextcloud's header, the editor, and Files' sidebar beside it.
+			window.location.href = `${generateUrl('/apps/puteroffice/edit')}?fileId=${nodes[0].fileid}`
 			return null
 		},
 	})
