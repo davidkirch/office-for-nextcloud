@@ -10,7 +10,6 @@
     "check": "node dev/check-shim.mjs"
   },
   "dependencies": {
-    "@nextcloud/auth": "^2.6.0",
     "@nextcloud/files": "4.1.1",
     "@nextcloud/router": "^3.0.1"
   },

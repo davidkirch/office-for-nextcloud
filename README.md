@@ -11,9 +11,10 @@ The Puter editors only talk to a global `window.puter`. `js/puter-nextcloud.js` 
 Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` swaps it in for
 `js.puter.com` at build time. The editors are not forked.
 
-- `src/files.js` → `js/puteroffice-files.mjs`: the "Open with Puter" default action in Files, and
-  "New spreadsheet / document / presentation" in the Files "+" menu (from blanks in `src/templates/`,
-  each saved by its own editor).
+- `src/files.js` → `js/puteroffice-files.mjs`: the "Open with Puter" default action in Files.
+- "New spreadsheet / document / presentation" are Nextcloud template creators
+  (`lib/Listener/TemplateListener.php`): they appear in the Files "+" menu (with Nextcloud's name prompt)
+  and in the Office app. A new file gets the blank from `blank/`, which each editor saved itself.
 - The editors' Open / Save as dialogs browse Nextcloud. They are drawn in an iframe: the editors were
   written for Puter's separate-window dialogs and treat a click in their own window as "dialog closed".
 - Editor settings (`puter.kv`) are Nextcloud user preferences (`lib/Controller/KvController.php`), so
@@ -24,7 +25,7 @@ Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` s
 - `dev/build-editors.sh` builds each editor from the everything checkout's committed `HEAD` (copied to
   `.build/`), applies `patches/<name>/*.patch` (the build stops if one no longer applies), and rewords
   "Puter" to "Nextcloud" before Vite hashes the assets. Patches today: Documents' Open… / Ctrl+O use the
-  Nextcloud dialog instead of the device's.
+  Nextcloud dialog instead of the device's; Presentation shows no "Ask AI" without an AI service.
 - Each editor's top-left back button reads "Back to Files": it runs the editor's own close flow (saves
   pending edits, asks when that fails) and returns to the document's folder in Files.
 - Saves use `If-Match`, so a file changed elsewhere is never silently overwritten.
@@ -37,8 +38,9 @@ Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` s
 - Documents' File › Close and Spreadsheet's/Presentation's home screens are still reachable and show the
   editors' own file lists; "Back to Files" is the way out to Nextcloud.
 - Translated UIs (e.g. Chinese) keep their own back-button label, so there it opens the editor's home.
-- Presentation always shows its AI assistant; sending a message only shows "AI service is not available"
-  (no `puter.ai` yet, so nothing leaves the page). Phase 3 maps it to Nextcloud Assistant.
+- The editors keep their own version history as files in hidden `.versions/` folders next to their
+  documents (e.g. `Spreadsheets/.versions/`). Files hides them, but the Office app's "Recent" list shows
+  them. Nextcloud's own file versions also apply.
 - Documents opens files it can't round-trip exactly as read-only (its own safety check).
 
 ## Develop

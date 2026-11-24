@@ -6,10 +6,13 @@ namespace OCA\PuterOffice\AppInfo;
 
 use OCA\Files\Event\LoadAdditionalScriptsEvent;
 use OCA\PuterOffice\Listener\LoadFilesScripts;
+use OCA\PuterOffice\Listener\TemplateListener;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
 use OCP\AppFramework\Bootstrap\IRegistrationContext;
+use OCP\Files\Template\FileCreatedFromTemplateEvent;
+use OCP\Files\Template\RegisterTemplateCreatorEvent;
 
 class Application extends App implements IBootstrap {
 	public const APP_ID = 'puteroffice';
@@ -20,6 +23,8 @@ class Application extends App implements IBootstrap {
 
 	public function register(IRegistrationContext $context): void {
 		$context->registerEventListener(LoadAdditionalScriptsEvent::class, LoadFilesScripts::class);
+		$context->registerEventListener(RegisterTemplateCreatorEvent::class, TemplateListener::class);
+		$context->registerEventListener(FileCreatedFromTemplateEvent::class, TemplateListener::class);
 	}
 
 	public function boot(IBootContext $context): void {

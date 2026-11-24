@@ -1,0 +1,81 @@
+diff -ru a/src/presentation/src/main.js b/src/presentation/src/main.js
+--- a/src/presentation/src/main.js	2026-11-24 03:24:10
++++ b/src/presentation/src/main.js	2026-11-24 10:57:48
+@@ -7838,6 +7838,7 @@
+  * step each, and keep the user on the slide and selection they had.
+  */
+ function assistantToggle() {
++  if (!cloud.canAI()) return null; // no AI service: no button
+   return button("Ask AI", "Sparkles", () => toggleAssistant(), "ai-toggle", {
+     "aria-controls": "ai-panel",
+     "aria-expanded": "false",
+@@ -8001,6 +8002,10 @@
+ // means nothing beside another.
+ function mountAssistant() {
+   assistant?.destroy();
++  if (!cloud.canAI()) {
++    assistant = null;
++    return;
++  }
+   assistant = createAssistantPanel(assistantEnv());
+   document.querySelector(".editor-split").append(assistant.el);
+   // Left open, it opens again beside the next presentation.
+@@ -8341,14 +8346,18 @@
+       checked: inspectorVisible(),
+       onSelect: toggleInspector,
+     },
++    ...(assistant
++      ? [
++          {
++            label: "AI assistant",
++            icon: "Sparkles",
++            shortcut: `${M}+J`,
++            checked: !!assistant?.isOpen,
++            onSelect: () => toggleAssistant(),
++          },
++        ]
++      : []),
+     {
+-      label: "AI assistant",
+-      icon: "Sparkles",
+-      shortcut: `${M}+J`,
+-      checked: !!assistant?.isOpen,
+-      onSelect: () => toggleAssistant(),
+-    },
+-    {
+       label: "Ribbon",
+       icon: "PanelTop",
+       shortcut: `${M}+${ALT_KEY}+R`,
+@@ -16973,17 +16982,21 @@
+         shortcut: `${M}+D`,
+         onSelect: duplicateObject,
+       },
+-      { separator: true },
+-      {
+-        label: "Ask AI about this",
+-        icon: "Sparkles",
+-        onSelect: () =>
+-          openAssistant(
+-            multiSelected()
+-              ? "About the selected objects: "
+-              : "About the selected object: ",
+-          ),
+-      },
++      ...(assistant
++        ? [
++          { separator: true },
++          {
++            label: "Ask AI about this",
++            icon: "Sparkles",
++            onSelect: () =>
++              openAssistant(
++                multiSelected()
++                  ? "About the selected objects: "
++                  : "About the selected object: ",
++              ),
++          },
++          ]
++        : []),
+       { separator: true },
+       ...(canLink(obj)
+         ? [
