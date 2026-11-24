@@ -2,3 +2,10 @@
 # which 404s them. A RewriteEngine of our own replaces the inherited rules here, so the editors' files are
 # served as-is. (nginx needs nothing: its try_files serves the file first.)
 RewriteEngine On
+
+# The editors' entry pages carry the shim's version stamp: browsers must check them on every load.
+<IfModule mod_headers.c>
+  <Files "index.html">
+    Header set Cache-Control "no-cache"
+  </Files>
+</IfModule>

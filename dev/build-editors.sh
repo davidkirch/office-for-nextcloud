@@ -19,3 +19,4 @@ for e in "$@"; do
   git -C "$SRC" rev-parse HEAD > "$out/.source-commit"
   echo "built $e ($(du -sh "$out" | cut -f1)) from $(cat "$out/.source-commit")"
 done
+sh "$APP/dev/stamp-shim.sh"

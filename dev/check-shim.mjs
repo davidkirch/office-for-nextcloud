@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { JSDOM } from 'jsdom'
 
 const files = new Map([['Budget.xlsx', { body: 'v1', etag: '"e1"' }]]) // the fake server's state
+const prefs = new Map() // the fake KvController
 const log = []
 const multistatus = (rel, f) => `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:response>
   <d:href>/nc/remote.php/dav/files/admin/${encodeURI(rel)}</d:href><d:propstat><d:prop><d:getetag>${f.etag}</d:getetag>
@@ -15,6 +16,12 @@ async function fakeFetch(url, { method = 'GET', headers = {}, body } = {}) {
 	log.push({ method, path: u.pathname, headers })
 	if (u.pathname === '/nc/index.php/csrftoken') return Response.json({ token: 'tok' })
 	if (u.pathname.startsWith('/nc/ocs/')) return Response.json({ ocs: { data: { id: 'admin', 'display-name': 'Admin' } } })
+	if (u.pathname === '/nc/index.php/apps/puteroffice/kv') {
+		if (method === 'PUT') { const { key, value } = JSON.parse(body); prefs.set(key, value); return Response.json({ ok: true }) }
+		const key = u.searchParams.get('key')
+		if (method === 'DELETE') { prefs.delete(key); return Response.json({ ok: true }) }
+		return Response.json({ value: prefs.get(key) ?? null })
+	}
 	const rel = decodeURIComponent(u.pathname.replace('/nc/remote.php/dav/files/admin/', ''))
 	const f = files.get(rel)
 	if (method === 'MKCOL') return new Response(null, { status: 405 })
@@ -54,6 +61,21 @@ assert.equal(files.get('Budget.xlsx').body, 'theirs')
 await assert.rejects(puter.fs.write('Budget.xlsx', new Blob(['x']), { overwrite: false }), { code: 'item_with_same_name_exists' })
 const copy = await puter.fs.write('Budget.xlsx', new Blob(['x']), { dedupeName: true, createMissingParents: true })
 assert.equal(copy.path, '/admin/Budget (1).xlsx')
+
+// Settings round-trip as JSON through the server, with the request token.
+assert.equal(await puter.kv.get('spreadsheet:settings:v1'), null)
+await puter.kv.set('spreadsheet:settings:v1', { theme: 'dark', n: 2 })
+assert.deepEqual({ ...(await puter.kv.get('spreadsheet:settings:v1')) }, { theme: 'dark', n: 2 })
+assert.equal(log.findLast((r) => r.method === 'PUT').headers.requesttoken, 'tok')
+await puter.kv.del('spreadsheet:settings:v1')
+assert.equal(await puter.kv.get('spreadsheet:settings:v1'), null)
+
+// Pickers settle (with undefined) on cancel, as the editors' `undefinedOnCancel` expects.
+const pick = puter.ui.showOpenFilePicker({ accept: ['.xlsx'] })
+const pickerDoc = dom.window.document.querySelector('iframe').contentDocument
+pickerDoc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape' }))
+assert.equal(await pick.undefinedOnCancel, undefined)
+assert.equal(dom.window.document.querySelector('iframe'), null)
 
 // The webroot comes from our own URL, never the query string.
 assert.ok(log.every((r) => r.path.startsWith('/nc/')))

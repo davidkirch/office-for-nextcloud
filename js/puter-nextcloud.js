@@ -172,7 +172,103 @@
 
   for (const [k, f] of Object.entries(fs)) fs[k] = async (...args) => { await ready; return f(...args); };
 
-  const kvKey = (k) => `puteroffice:${cfg.uid}:${k}`;
+  /** puter.kv -> per-user Nextcloud preferences (KvController). Values travel as JSON strings. */
+  async function kv(method, key, value) {
+    await ready;
+    const q = method === 'PUT' ? '' : `?key=${encodeURIComponent(key)}`;
+    const res = await fetch(`${webroot}/index.php/apps/puteroffice/kv${q}`, {
+      method, credentials: 'same-origin',
+      headers: { requesttoken: cfg.requesttoken, 'Content-Type': 'application/json' },
+      body: method === 'PUT' ? JSON.stringify({ key, value: JSON.stringify(value) }) : undefined,
+    });
+    if (!res.ok) throw fail(`http_${res.status}`, `Settings ${method} failed: ${res.status}`, res.status);
+    return res.json();
+  }
+
+  /* ---------- Open / Save dialogs ----------
+   * Drawn inside an iframe on purpose: the editors were written for Puter's dialogs, which are separate
+   * windows, and Documents takes a click or key in its own window to mean "the dialog has closed".
+   * Events inside the iframe stay in the iframe's document. */
+  const PICKER_HTML = `<!doctype html><style>
+    :root{color-scheme:light dark;font:14px system-ui,sans-serif}
+    body{margin:0;height:100vh;display:grid;place-items:center;background:#0007}
+    .box{background:Canvas;color:CanvasText;width:min(520px,94vw);height:min(560px,86vh);display:flex;flex-direction:column;border-radius:10px;box-shadow:0 10px 40px #0006}
+    h2{font-size:16px;margin:16px 16px 2px}.where{padding:0 16px 10px;opacity:.7;word-break:break-all}
+    ul{list-style:none;margin:0;padding:0;overflow:auto;flex:1;border-block:1px solid #8884}
+    li button{all:unset;box-sizing:border-box;display:block;width:100%;padding:8px 16px;cursor:pointer}
+    li button:hover,li button:focus-visible,li button[aria-pressed=true]{background:#8883}
+    .msg{padding:16px;opacity:.7}footer{display:flex;gap:8px;padding:12px 16px}
+    input{flex:1;padding:6px 8px;font:inherit}footer span{flex:1}
+    button.b{padding:6px 14px;font:inherit}
+  </style><div class="box" role="dialog" aria-modal="true" aria-labelledby="t"><h2 id="t"></h2><div class="where"></div>
+  <ul></ul><footer><input aria-label="File name" hidden><span></span><button class="b cancel">Cancel</button><button class="b ok"></button></footer></div>`;
+
+  /** Resolves the chosen (open) or written (save) FSItem, or undefined when cancelled. */
+  function picker({ title, accept = [], save = null }) {
+    return new Promise((settle) => {
+      const frame = document.createElement('iframe');
+      frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483647';
+      const close = (item) => { frame.remove(); settle(item); };
+      document.body.append(frame);
+      {
+        const d = frame.contentDocument;
+        d.open(); d.write(PICKER_HTML); d.close(); // synchronous, unlike srcdoc + onload
+        const $ = (s) => d.querySelector(s), list = $('ul'), input = $('input');
+        const exts = accept.filter((a) => String(a).startsWith('.')).map((a) => a.toLowerCase());
+        // Like Files: no dot-entries (e.g. Documents' .versions); files filtered by the accepted extensions.
+        const shown = (it) => !it.name.startsWith('.') && (it.is_dir || !exts.length || exts.some((x) => it.name.toLowerCase().endsWith(x)));
+        const msg = (text) => Object.assign(d.createElement('li'), { className: 'msg', textContent: text });
+        let dir = launch ? parent(rel(launch)) : '', entries = [], chosen = null;
+
+        async function show(r) {
+          dir = r; chosen = null;
+          $('.where').textContent = `/${r}`;
+          list.replaceChildren(msg('Loading…'));
+          try { entries = await fs.readdir(puterPath(r)); } catch (e) { list.replaceChildren(msg(e.message)); return; }
+          const byName = (a, b) => a.name.localeCompare(b.name);
+          const items = [...entries.filter((e) => e.is_dir && shown(e)).sort(byName), ...entries.filter((e) => !e.is_dir && shown(e)).sort(byName)];
+          if (r) items.unshift({ name: '..', is_dir: true, up: true });
+          list.replaceChildren(...(items.length ? items.map((it) => {
+            const b = d.createElement('button');
+            b.textContent = `${it.is_dir ? '📁 ' : ''}${it.name}`;
+            b.onclick = () => {
+              if (it.is_dir) return show(it.up ? parent(r) : [r, it.name].filter(Boolean).join('/'));
+              list.querySelectorAll('[aria-pressed]').forEach((x) => x.removeAttribute('aria-pressed'));
+              b.setAttribute('aria-pressed', 'true');
+              chosen = it;
+              if (save) input.value = it.name;
+            };
+            b.ondblclick = () => !it.is_dir && ok();
+            const li = d.createElement('li'); li.append(b); return li;
+          }) : [msg('Empty folder')]));
+        }
+
+        async function ok() {
+          if (!save) return chosen && close(chosen);
+          const name = input.value.trim();
+          if (!name || name.includes('/') || name === '.' || name === '..') return input.focus();
+          const existing = entries.find((e) => e.name === name);
+          if (existing?.is_dir) return input.focus();
+          if (existing && !frame.contentWindow.confirm(`"${name}" already exists. Replace it?`)) return;
+          try {
+            close(await fs.write(puterPath([dir, name].filter(Boolean).join('/')), save.data, { overwrite: !!existing }));
+          } catch (e) { list.replaceChildren(msg(e.message)); }
+        }
+
+        $('h2').textContent = title;
+        $('.ok').textContent = save ? 'Save' : 'Open';
+        $('.ok').onclick = ok;
+        $('.cancel').onclick = () => close(undefined);
+        d.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(undefined); if (e.key === 'Enter' && e.target === input) ok(); });
+        if (save) { input.hidden = false; input.value = save.name || ''; $('footer span').remove(); }
+        frame.contentWindow.focus();
+        (save ? input : $('.ok')).focus();
+        show(dir);
+      }
+    });
+  }
+  // Puter's pickers carry `undefinedOnCancel`, which the editors await; ours already settles on cancel.
+  const cancellable = (p) => Object.assign(p, { undefinedOnCancel: p });
 
   window.puter = {
     env: 'app', // the editors' "inside a desktop" mode: no sign-in/out, window title follows the file
@@ -183,16 +279,20 @@
       signOut() {},
       getUser: async () => { await ready; return { username: cfg.uid, uuid: cfg.uid, email: cfg.email || '', display_name: cfg.displayName }; },
     },
-    // ponytail: per-browser settings; move to OCS user preferences when settings should follow the user.
     kv: {
-      // ready first: the key is per user
-      async get(k) { await ready; try { const v = localStorage.getItem(kvKey(k)); return v === null ? null : JSON.parse(v); } catch { return null; } },
-      async set(k, v) { await ready; try { localStorage.setItem(kvKey(k), JSON.stringify(v)); } catch {} return true; },
-      async del(k) { await ready; try { localStorage.removeItem(kvKey(k)); } catch {} return true; },
+      async get(k) { const { value } = await kv('GET', k); return value === null ? null : JSON.parse(value); },
+      async set(k, v) { await kv('PUT', k, v); return true; },
+      async del(k) { await kv('DELETE', k); return true; },
     },
     fs,
     ui: {
       setWindowTitle(t) { document.title = t; },
+      showOpenFilePicker({ multiple = false, accept = [] } = {}) {
+        return cancellable(picker({ title: 'Open', accept }).then((it) => (it && multiple ? [it] : it)));
+      },
+      showSaveFilePicker(data, suggestedName) {
+        return cancellable(picker({ title: 'Save as', save: { data, name: suggestedName } }));
+      },
       onLaunchedWithItems(cb) {
         if (launch) fs.stat(launch).then((it) => cb([it]), (e) => console.error('[puteroffice] launch file', e));
       },

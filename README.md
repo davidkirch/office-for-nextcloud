@@ -11,7 +11,15 @@ The Puter editors only talk to a global `window.puter`. `js/puter-nextcloud.js` 
 Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` swaps it in for
 `js.puter.com` at build time. The editors are not forked.
 
-- `src/files.js` → `js/puteroffice-files.mjs`: the "Open with Puter" default action in Files.
+- `src/files.js` → `js/puteroffice-files.mjs`: the "Open with Puter" default action in Files, and
+  "New spreadsheet / document / presentation" in the Files "+" menu (from blanks in `src/templates/`,
+  each saved by its own editor).
+- The editors' Open / Save as dialogs browse Nextcloud. They are drawn in an iframe: the editors were
+  written for Puter's separate-window dialogs and treat a click in their own window as "dialog closed".
+- Editor settings (`puter.kv`) are Nextcloud user preferences (`lib/Controller/KvController.php`), so
+  they follow the user across browsers.
+- `dev/stamp-shim.sh` versions the shim URL (`?v=<hash>`) in each editor; the editors' `index.html` is
+  served `no-cache`. Nextcloud caches `.js` for 6 months, so an unversioned shim never updates.
 - `editors/<name>/`: the built editor, served statically. Opened as `index.html?path=/Folder/file.xlsx`.
 - Saves use `If-Match`, so a file changed elsewhere is never silently overwritten.
 - New files land in the editors' own folders in the user's home: `Spreadsheets/`, `Documents/`, `Presentations/`.
