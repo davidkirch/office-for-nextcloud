@@ -1,0 +1,39 @@
+diff --git a/src/spreadsheet/src/lib/puter.js b/src/spreadsheet/src/lib/puter.js
+--- a/src/spreadsheet/src/lib/puter.js
++++ b/src/spreadsheet/src/lib/puter.js
+@@ -660,8 +660,10 @@ function isPublicIPv6(ip) {
+ async function fetchResponse(url) {
+   if (!isPublicHttpUrl(url)) throw notPublic(url);
+   const p = window.puter;
+-  const doFetch = p?.net?.fetch ? (u) => p.net.fetch(u) : (u) => fetch(u);
+-  const res = await doFetch(url);
++  // Nextcloud: this fetch runs in the browser, which blocks cross-origin reads without CORS.
++  const res = p?.net?.fetch ? await p.net.fetch(url) : await fetch(url).catch((cause) => {
++    throw new Error(t('puter.fetch.crossOrigin', { url }), { cause });
++  });
+   if (!res || (typeof res.ok === 'boolean' && !res.ok)) throw new Error(t('puter.fetch.failed', { url }));
+   return res;
+ }
+diff --git a/src/spreadsheet/src/locales/en/editor.json b/src/spreadsheet/src/locales/en/editor.json
+--- a/src/spreadsheet/src/locales/en/editor.json
++++ b/src/spreadsheet/src/locales/en/editor.json
+@@ -198,7 +198,7 @@
+   "hide.keepOne": "Every {axis, select, row {row} other {column}} cannot be hidden: the sheet keeps at least one showing",
+   "history.redid": "{count, plural, one {Redid {count} step} other {Redid {count} steps}}",
+   "history.undid": "{count, plural, one {Undid {count} step} other {Undid {count} steps}}",
+-  "importUrl.failed": "Could not fetch or read that file",
++  "importUrl.failed": "Could not fetch or read that file. The address must allow access from other sites (CORS).",
+   "importUrl.fetching": "Fetching…",
+   "importUrl.hint": "The sheets in the file are added to this spreadsheet. The address must allow access from other sites.",
+   "importUrl.import": "Import",
+diff --git a/src/spreadsheet/src/locales/en/puter.json b/src/spreadsheet/src/locales/en/puter.json
+--- a/src/spreadsheet/src/locales/en/puter.json
++++ b/src/spreadsheet/src/locales/en/puter.json
+@@ -5,6 +5,7 @@
+   "aiNoAnswer": "The AI did not answer",
+   "failure.offline": "{what}: you are offline. Connect to the internet, then try again",
+   "failure.unreachable": "{what}: Puter could not be reached. Check your connection, then try again",
++  "fetch.crossOrigin": "Could not reach {url}. The source must allow cross-origin requests (CORS).",
+   "fetch.failed": "Could not fetch {url}",
+   "fetch.notPublic": "Cannot fetch {url}: only addresses on the public internet can be fetched, not this computer's or a private network's",
+   "fetch.tooLarge": "The response from {url} is too large (over {size} MB)",

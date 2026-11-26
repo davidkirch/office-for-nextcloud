@@ -1,0 +1,155 @@
+diff --git a/src/spreadsheet/src/lib/doc.js b/src/spreadsheet/src/lib/doc.js
+--- a/src/spreadsheet/src/lib/doc.js
++++ b/src/spreadsheet/src/lib/doc.js
+@@ -906,7 +906,8 @@ export class Doc extends EventTarget {
+ 
+   /** A snapshot after a save, when the newest one is old enough (best effort, in the background). */
+   async _autoVersion(blob) {
+-    if (!this.path || !this.isXlsxPath) return;
++    // Nextcloud: the server already keeps a version when the file is saved.
++    if (P.nextcloud() || !this.path || !this.isXlsxPath) return;
+     const { path } = this;
+     const file = this.file;
+     if (this._lastVersionAt === undefined) {
+@@ -948,8 +949,16 @@ export class Doc extends EventTarget {
+     // Already inside the write queue; a first save must not enqueue itself. A CSV or other
+     // foreign file gets its .xlsx first, so the snapshot lands in that file's history.
+     // The Save dialog cancelled (see asksWhereToSave), there is no file to keep a version of: null says so.
+-    if (!this.path || !this.isXlsxPath) { if (!await this._doSave(false)) return null; }
+-    const blob = await workbookToXlsx(this.wb);
++    // Nextcloud: a version names the revision on disk. Pending edits are saved to it first (through the conflict
++    // check), and a revision written elsewhere since is not named as this document's.
++    const nc = P.nextcloud();
++    if (!this.path || !this.isXlsxPath || (nc && this.wb.dirty)) { if (!await this._doSave(false)) return null; }
++    if (nc) {
++      const st = await P.statFile(this.path);
++      const kind = this._etagConflict(st);
++      if (kind) { this._saveConflict(kind, modifiedMs(st)); return null; }
++    }
++    const blob = nc ? null : await workbookToXlsx(this.wb);
+     const entry = await saveVersion(this.file, blob, label);
+     this._lastVersionAt = entry.at;
+     return entry;
+@@ -968,7 +977,7 @@ export class Doc extends EventTarget {
+     // reaches out, unless the user allowed this very file, whose own snapshots it then is.
+     const distrust = usesExternalContent(other) && await recordedExternalDecision({ path: this.path, uid: this.uid }, this._storageScope) !== true;
+     const version = this.wb.version;
+-    await this._saveVersion(RESTORE_LABEL);
++    if (!await this._saveVersion(RESTORE_LABEL)) return false;
+     // The backup contains the state at serialization, not edits made while
+     // it uploads. Those edits must remain available in the current workbook.
+     if (this.wb.version !== version) throw new Error(t('doc.restoreChanged'));
+@@ -979,6 +988,8 @@ export class Doc extends EventTarget {
+     this.wb.changeHistory = changeHistory;
+     recordStep(this.wb, 'structure', 'Restore version');
+     this._changed('cells');
++    // Nextcloud: the restore is saved now, as Nextcloud's own restore would, AutoSave on or off.
++    if (P.nextcloud()) return this._doSave(false);
+     return true;
+   }
+ 
+diff --git a/src/spreadsheet/src/locales/en/versions.json b/src/spreadsheet/src/locales/en/versions.json
+--- a/src/spreadsheet/src/locales/en/versions.json
++++ b/src/spreadsheet/src/locales/en/versions.json
+@@ -1,5 +1,8 @@
+ {
+   "beforeOverwrite": "Before overwrite",
++  "alreadySaved": "This revision already has a saved version",
++  "current": "{label} (current revision)",
++  "defaultLabel": "Saved version",
+   "beforeRestore": "Before restore",
+   "count": "{count, plural, one {{count} version} other {{count} versions}}",
+   "deleteFailed": "Could not delete the version",
+diff --git a/src/spreadsheet/src/ui/changes-pane.js b/src/spreadsheet/src/ui/changes-pane.js
+--- a/src/spreadsheet/src/ui/changes-pane.js
++++ b/src/spreadsheet/src/ui/changes-pane.js
+@@ -68,7 +68,7 @@ export function createChangesPane(ctx) {
+         el('div.chg-range-row', {}, rangeInput, clearRange, useSelection)),
+       rangeHint),
+     el('div.a11y-body.chg-body', {}, summary, list, more),
+-    el('div.chg-foot', {}, versions, clearAll));
++    el('div.chg-foot', {}, ctx.flags?.().versions !== false && versions, clearAll));
+ 
+   function setRange(text) {
+     rangeInput.value = text;
+diff --git a/src/spreadsheet/src/ui/menubar.js b/src/spreadsheet/src/ui/menubar.js
+--- a/src/spreadsheet/src/ui/menubar.js
++++ b/src/spreadsheet/src/ui/menubar.js
+@@ -109,7 +109,7 @@ export function menubarMenus(f = {}) {
+       f.mail && i(k('menubar.file.sendACopy'), 'sendCopy', 'sendCopy'),
+       f.mail && f.share && i(k('menubar.file.sendALink'), 'sendLink', 'sendLink'),
+     ]),
+-    i(k('menubar.file.versionHistory'), 'clock', 'versions'),
++    f.versions !== false && i(k('menubar.file.versionHistory'), 'clock', 'versions'),
+     i(k('menubar.file.showChanges'), 'showChanges', 'showChanges', null, { checked: !!f.changesPane }),
+     i(k('menubar.file.documentDetails'), 'info', 'docInfo'),
+     sep,
+diff --git a/src/spreadsheet/src/ui/palette.js b/src/spreadsheet/src/ui/palette.js
+--- a/src/spreadsheet/src/ui/palette.js
++++ b/src/spreadsheet/src/ui/palette.js
+@@ -56,7 +56,7 @@ export function paletteCommands(flags = {}) {
+     flags.mail && c('palette.cmd.sendACopy', 'File', 'sendCopy', 'sendCopy', null, { keywords: 'email mail attachment attach send xlsx pdf csv' }),
+     flags.mail && flags.share && c('palette.cmd.sendALink', 'File', 'sendLink', 'sendLink', null, { keywords: 'email mail link invite share view edit' }),
+     c('palette.cmd.documentDetails', 'File', 'info', 'docInfo', null, { keywords: 'info size path statistics' }),
+-    c('palette.cmd.versionHistory', 'File', 'clock', 'versions', null, { keywords: 'snapshots restore backup earlier revert undo save version' }),
++    flags.versions !== false && c('palette.cmd.versionHistory', 'File', 'clock', 'versions', null, { keywords: 'snapshots restore backup earlier revert undo save version' }),
+     c(flags.changesPane ? 'palette.cmd.hideChanges' : 'palette.cmd.showChanges', 'File', 'showChanges', 'showChanges', null, { keywords: 'track changes edits history who changed audit log recent review' }),
+     c(flags.saving ? 'palette.cmd.exportAsXlsx' : 'palette.cmd.downloadXlsx', 'File', 'fileDown', 'downloadXlsx', null, { keywords: 'excel export' }),
+     c(flags.saving ? 'palette.cmd.exportAsOds' : 'palette.cmd.downloadOds', 'File', 'fileDown', 'downloadOds', null, { keywords: 'libreoffice export' }),
+diff --git a/src/spreadsheet/src/ui/versions.js b/src/spreadsheet/src/ui/versions.js
+--- a/src/spreadsheet/src/ui/versions.js
++++ b/src/spreadsheet/src/ui/versions.js
+@@ -83,10 +83,11 @@ export function openVersionHistory(doc, { onRestored } = {}) {
+     list.setAttribute('role', 'list');
+     list.replaceChildren(...versions.map((v, idx) => el('div.version-row', { role: 'listitem' },
+       el('div.version-main', {},
+-        el('div.version-when', {}, labelText(v.label) || when(v.at)),
++        el('div.version-when', {}, v.current ? t('versions.current', { label: labelText(v.label) }) : labelText(v.label) || when(v.at)),
+         el('div.version-meta', {}, v.label ? t('versions.metaLabelled', { when: when(v.at), size: formatBytes(v.size) }) : formatBytes(v.size))),
+-      el('button.btn.btn-sm', { type: 'button', dataset: { action: 'restore' }, onclick: () => restore(v) }, t('versions.restore')),
+-      el('button.icon-btn', { type: 'button', html: icon('trash', 16), 'aria-label': t('versions.deleteFrom', { when: when(v.at) }), title: t('common.delete'), dataset: { action: 'delete' }, onclick: () => remove(v, idx) }))));
++      // Nextcloud: the current revision has a label but is not a historical file.
++      !v.current && el('button.btn.btn-sm', { type: 'button', dataset: { action: 'restore' }, onclick: () => restore(v) }, t('versions.restore')),
++      !v.current && el('button.icon-btn', { type: 'button', html: icon('trash', 16), 'aria-label': t('versions.deleteFrom', { when: when(v.at) }), title: t('common.delete'), dataset: { action: 'delete' }, onclick: () => remove(v, idx) }))));
+     setBusy(busy);
+   }
+ 
+@@ -101,7 +102,7 @@ export function openVersionHistory(doc, { onRestored } = {}) {
+       const entry = await doc.saveVersion(labelInput.value);
+       if (closed || entry === null) return;
+       labelInput.value = '';
+-      toast(t('versions.saved'), { icon: 'check', duration: 2000 });
++      toast(t(entry.alreadySaved ? 'versions.alreadySaved' : 'versions.saved'), { icon: 'check', duration: 2000 });
+       await refresh();
+     } catch (e) {
+       console.error(e);
+@@ -124,8 +125,7 @@ export function openVersionHistory(doc, { onRestored } = {}) {
+       });
+       if (!ok || closed) return;
+       setBusy(true);
+-      await doc.restoreVersion(v.path);
+-      if (closed) return;
++      if (!await doc.restoreVersion(v.path) || closed) return;
+       modal.close();
+       toast(t('versions.restored'), { icon: 'check', duration: 2500 });
+       onRestored?.();
+diff --git a/src/spreadsheet/src/views/editor.js b/src/spreadsheet/src/views/editor.js
+--- a/src/spreadsheet/src/views/editor.js
++++ b/src/spreadsheet/src/views/editor.js
+@@ -1478,6 +1478,7 @@ export function editorView({ doc, goHome, openPath, newDoc, templateDoc, importF
+     const sheet = wb.sheet(sheetId);
+     return {
+       templates: !!templateDoc, pick: P.canPickFiles(), share: P.canShare(), mail: mailer.available(), ai: P.canAI(), aiPanel: !!aiPanel?.isOpen, saving: P.isApp() && P.canSaveFiles(),
++      versions: P.nextcloud()?.capabilities.versions !== false && !doc.viewOnly, // Nextcloud: guests and viewers have no history
+       fullscreen: !!document.fullscreenEnabled, isFullscreen: isFullscreen(), filter: filterShownAt(sheetId, grid.active.r, grid.active.c),
+       hasFormula: cell?.f != null, hasTable: !!wb.tableAt(sheetId, r, c), table: wb.tableAt(sheetId, r, c),
+       tableFilterButton: tableFilterButtonOn(wb, sheetId, wb.tableAt(sheetId, r, c)), pivotReport: !!nativePivotAt(wb, sheetId, r, c), hasNote: !!wb.getNote(sheetId, r, c), hasLink: !!wb.linkAt(sheetId, r, c),
+@@ -3102,7 +3103,7 @@ export function editorView({ doc, goHome, openPath, newDoc, templateDoc, importF
+       case 'import': fileInput.click(); return;
+       case 'importSheets': sheetsInput.click(); return;
+       case 'versions': {
+-        if (!committed()) return;
++        if (!committed() || !commandFlags().versions) return;
+         // A shared workbook's snapshots are kept with its owner's file, which someone it was shared with has none of.
+         if (room && !doc.path) { toast(t('editor.versions.ownerFile'), { icon: 'info', duration: 4500 }); return; }
+         if (session.signedOut && (!await session.signIn() || destroyed)) return;

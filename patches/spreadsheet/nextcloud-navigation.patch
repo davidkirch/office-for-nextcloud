@@ -1,0 +1,54 @@
+diff --git a/src/spreadsheet/src/main.js b/src/spreadsheet/src/main.js
+--- a/src/spreadsheet/src/main.js
++++ b/src/spreadsheet/src/main.js
+@@ -144,9 +144,15 @@ function openEditor(doc, initialRange = null) {
+   const view = editorView({ doc, ...nav, initialRange, leaveDialog: () => leaveWithoutSessionDialog({ kept: doc.draftKept !== false }) });
+   mount('editor', view);
+   // The record keeps the file's own name; the list strips the extension itself, so "Q3.5" keeps its ".5".
+-  if (doc.path) rememberRecent(doc.file);
++  if (doc.path) {
++    rememberRecent(doc.file);
++    // Nextcloud: opening a workbook updates the host's document and Back to Files destination.
++    P.nextcloud()?.setDocument(doc.path).catch(console.warn);
++  }
+   // Once an unsaved document gets a file, the URL follows so a reload reopens it.
+   doc.addEventListener('path', (e) => {
++    // Nextcloud: Save As, the first save, and renames also change the active document.
++    if (doc.path && (current?.view === view || leaving === view)) P.nextcloud()?.setDocument(doc.path).catch(console.warn);
+     if (e.detail?.oldPath) forgetRecent(e.detail.oldPath); // the old address no longer opens anything
+     if (doc.path && current?.view === view) {
+       history.replaceState(null, '', `#/edit/${encodeURIComponent(doc.path)}`);
+@@ -227,6 +233,8 @@ async function route({ reload = false, file = null, draftKey = null } = {}) {
+     // Reading a file without a session would pop the SDK's dialog by itself; ask first, in place.
+     if (session.signedOut) { mountSignInGate(location.hash); return; }
+     if (r === 'live') {
++      // Nextcloud: Spreadsheet's rooms run on Puter's workers, which Nextcloud has none of (not ported yet).
++      if (P.nextcloud()) { go(HOME); return; }
+       showLoading(t('app.joiningShared'));
+       const { room, server, token, range } = parseHash();
+       try {
+@@ -281,7 +289,7 @@ async function route({ reload = false, file = null, draftKey = null } = {}) {
+         toast(t('app.fileGoneDraftOpened'), { icon: 'info', duration: 6000 });
+       } else if (!P.samePath(doc.path, path)) forgetRecent(path); // the file was found where the drive keeps it now
+       // A file its owner shares for editing together opens as the shared workbook, which may be ahead of the file.
+-      const shared = doc.path ? await roomForFile(doc.file) : null;
++      const shared = doc.path && !P.nextcloud() ? await roomForFile(doc.file) : null; // Nextcloud: no rooms (see 'live')
+       if (shared) {
+         try {
+           const live = await openRoom({ ...shared, path: doc.path, uid: doc.uid });
+diff --git a/src/spreadsheet/src/views/editor.js b/src/spreadsheet/src/views/editor.js
+--- a/src/spreadsheet/src/views/editor.js
++++ b/src/spreadsheet/src/views/editor.js
+@@ -6545,7 +6545,11 @@ export function editorView({ doc, goHome, openPath, newDoc, templateDoc, importF
+   // after Tab the browser moves on from there; after a choice or a press elsewhere the grid takes focus back.
+   const menubar = createMenubar({ flags: commandFlags, run, onClose: (reason) => { if (reason !== 'escape' && reason !== 'tab') keepFocus(); } });
+   const topbar = el('div.topbar', {},
+-    el('button.icon-btn', { type: 'button', html: icon('back', 20), 'aria-label': t('editor.topbar.back'), title: t('editor.topbar.allSpreadsheets'), onclick: () => run('home') }),
++    // Nextcloud: call the close flow directly in every interface language.
++    el('button.icon-btn', {
++      type: 'button', html: icon('back', 20), 'aria-label': t('editor.topbar.back'), title: t('editor.topbar.allSpreadsheets'),
++      onclick: () => P.nextcloud() ? P.nextcloud().close() : run('home'),
++    }),
+     el('span.brand-mark.desktop-only', { html: icon('brand', 16, 2.2), 'aria-hidden': 'true' }),
+     quickAccess,
+     el('div.topbar-menus', {}, menubar.el),

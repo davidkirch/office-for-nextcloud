@@ -4,9 +4,11 @@
  * expires old ones, so the snapshot files upstream writes to Spreadsheets/.versions/ are not written at all.
  *
  *  automatic snapshots  nothing to do: every save is a version
- *  a labelled snapshot  ("Save version", Before restore, Before overwrite) names the version the file is now
+ *  a labelled snapshot  ("Save version", Before restore, Before overwrite) names the revision on disk
  *  list / read / delete Nextcloud's versions of the file (the current one only when it has a name)
  */
+
+import { t } from '../i18n/index.js';
 
 const nc = () => globalThis.puter.nextcloud.versions;
 
@@ -17,7 +19,7 @@ export const RESTORE_LABEL = 'Before restore';
 export const OVERWRITE_LABEL = 'Before overwrite';
 
 const fileOf = (file) => (typeof file === 'string' || !file ? { path: file || null, uid: null } : { path: file.path || null, uid: file.uid || null });
-const entry = (v) => ({ name: v.label || new Date(v.at).toISOString(), path: v.path, at: v.at, label: v.label, size: v.size });
+const entry = (v) => ({ name: v.label || new Date(v.at).toISOString(), path: v.path, at: v.at, label: v.label, size: v.size, current: v.current });
 
 /** Snapshots of a document, newest first: [{ name, path, at, label, size }]. */
 export async function listVersions(file) {
@@ -26,12 +28,19 @@ export async function listVersions(file) {
   return (await nc().list(f)).filter((v) => !v.current || v.label).map(entry);
 }
 
-/** The state the file has now becomes a version with `label`; without one, the save already made a version. */
-export async function saveVersion(file, blob, label = '', when = new Date()) {
+/** Name the revision on disk, using a default label for an unnamed save. */
+export async function saveVersion(file, _blob, label = '') {
   const f = fileOf(file);
-  // The app's own labels never replace a name the user gave the same version.
-  const named = label ? await nc().labelCurrent(f, label, { replace: label !== RESTORE_LABEL && label !== OVERWRITE_LABEL }) : null;
-  return named ? entry(named) : { name: '', path: null, at: when.getTime(), label, size: blob?.size ?? 0 };
+  const current = (await nc().list(f)).find((v) => v.current);
+  if (!current) throw new Error(t('versions.saveFailed'));
+  const requested = label.trim();
+  // Nextcloud: unnamed saves and automatic backup labels preserve the revision's existing name.
+  if (current.label && (!requested || requested === current.label || [RESTORE_LABEL, OVERWRITE_LABEL].includes(requested))) {
+    return { ...entry(current), alreadySaved: true };
+  }
+  const name = requested || t('versions.defaultLabel');
+  await nc().label(current.path, name);
+  return entry({ ...current, label: name });
 }
 
 export const deleteVersion = (versionPath) => nc().remove(versionPath);

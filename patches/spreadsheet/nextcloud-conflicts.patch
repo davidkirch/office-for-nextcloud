@@ -1,0 +1,108 @@
+diff --git a/src/spreadsheet/src/lib/doc.js b/src/spreadsheet/src/lib/doc.js
+--- a/src/spreadsheet/src/lib/doc.js
++++ b/src/spreadsheet/src/lib/doc.js
+@@ -684,10 +684,27 @@ export class Doc extends EventTarget {
+     clearTimeout(this._timer);
+     return this._enqueueWrite(async () => {
+       if (keepTheirs) await this._keepTheirs();
+-      return this._doSave(false, true);
++      // Nextcloud: writes are conditional on the revision read here (If-Match). Overwriting takes the file's
++      // revision now as that baseline; a file gone meanwhile is put back only while nothing has its name.
++      const nc = P.nextcloud();
++      const gone = !!nc && !!this.path && this.isXlsxPath && await nc.overwrite(this.path).then(() => false, (e) => { if (P.isNotFound(e)) return true; throw e; });
++      return this._doSave(false, true, gone);
+     });
+   }
+ 
++  /** Nextcloud: what the file's ETag says of it (`st`, null when gone) against the revision read or written here. */
++  _etagConflict(st) {
++    const baseline = P.nextcloud().etag(this.path);
++    return !st ? 'missing' : !baseline || !st.etag ? 'unchecked' : st.etag !== baseline ? 'changed' : null;
++  }
++
++  _saveConflict(kind, remoteModified) {
++    const status = { missing: 'movedOrDeleted', unchecked: 'notChecked', changed: 'changedElsewhere' }[kind];
++    this._setStatus('conflict', t(`doc.status.${status}`), kind);
++    this.dispatchEvent(new CustomEvent('conflict', { detail: { kind, remoteModified } }));
++    return false;
++  }
++
+   /**
+    * What the file holds now, written elsewhere, is kept as a version before the user's own goes over it, as a
+    * restore keeps the state it replaces: the other person's work can be had back from Version history. Not when
+@@ -702,6 +719,11 @@ export class Doc extends EventTarget {
+     this._setStatus('saving');
+     try {
+       const st = await P.statFile(this.path);
++      // Nextcloud: their revision becomes a version as ours is written; it is only named here (guests have no history).
++      if (P.nextcloud()) {
++        if (st && this._etagConflict(st) && P.nextcloud().capabilities.versions) this._lastVersionAt = (await saveVersion(this.file, null, OVERWRITE_LABEL)).at;
++        return;
++      }
+       if (!st || await this._holdsLastWrite(st) === true) return;
+       const theirs = new Blob([await P.readFile(this.path)], { type: XLSX_MIME });
+       const entry = await saveVersion(this.file, theirs, OVERWRITE_LABEL);
+@@ -713,7 +735,7 @@ export class Doc extends EventTarget {
+     }
+   }
+ 
+-  async _doSave(auto, force = false) {
++  async _doSave(auto, force = false, recreate = false) {
+     if (this.roomFile) {
+       this._setStatus('error', sharedFileText());
+       if (!auto) throw new Error(sharedFileText());
+@@ -726,7 +748,12 @@ export class Doc extends EventTarget {
+     try {
+       // A failed check cannot establish that overwriting is safe. Keep the
+       // edits dirty and use the normal save-error/retry path in that case.
+-      if (this.path && this.isXlsxPath && this.remoteModified != null && !force) {
++      // Nextcloud: the ETag tells a change made elsewhere at any size (the bytes are compared only up to COMPARE_MAX_BYTES).
++      if (P.nextcloud() && this.path && this.isXlsxPath && !force) {
++        const st = await P.statFile(this.path) || await this._followMove();
++        const kind = this._etagConflict(st);
++        if (kind) return this._saveConflict(kind, modifiedMs(st));
++      } else if (this.path && this.isXlsxPath && this.remoteModified != null && !force) {
+         // Gone from its address, the file was moved or renamed elsewhere (the drive still knows it by
+         // its id, and the document follows) or deleted: writing here would make another file of that
+         // name, so the user is asked instead.
+@@ -807,7 +834,7 @@ export class Doc extends EventTarget {
+         rememberMade({ path: P.canonicalPath(target, written), uid: written.uid || written.id || null });
+       } else try {
+         attempt(target);
+-        written = await P.writeFile(target, blob, { dedupe: fresh && !reuse });
++        written = await P.writeFile(target, blob, { dedupe: fresh && !reuse, ...(recreate && { overwrite: false }) });
+       } catch (e) {
+         // A folder this user may not write in (someone else's, shared with them) refuses the file beside the
+         // source: the app folder takes it instead. Offline, neither would, and the retry tries beside it again.
+@@ -853,6 +880,8 @@ export class Doc extends EventTarget {
+       trackEvent('Spreadsheet Saved', { method: auto ? 'auto' : 'manual' });
+       return true;
+     } catch (e) {
++      // Nextcloud: the file changed after the check above (If-Match), or a file took the name of the one put back.
++      if (e?.code === 'file_changed' || (recreate && e?.code === 'item_with_same_name_exists')) return this._saveConflict('changed');
+       console.error(e);
+       // Shared with the user only to view (see viewOnly): Puter refuses the write, and asking again changes nothing.
+       const refused = this.viewOnly && navigator.onLine;
+@@ -1044,6 +1073,9 @@ export class Doc extends EventTarget {
+   async _adoptPath(target, name) {
+     const oldKey = this.draftKey;
+     const oldPath = this.path;
++    // Nextcloud: a file followed by its id keeps the revision read here as its baseline (a rename here moved it already).
++    const baseline = P.nextcloud()?.etag(oldPath);
++    if (baseline) P.nextcloud().adoptEtag(target, baseline);
+     this.path = target;
+     this.name = name;
+     this._lastVersionAt = undefined;
+diff --git a/src/spreadsheet/src/lib/puter.js b/src/spreadsheet/src/lib/puter.js
+--- a/src/spreadsheet/src/lib/puter.js
++++ b/src/spreadsheet/src/lib/puter.js
+@@ -24,6 +24,9 @@ export const SETTINGS_KEY = 'spreadsheet:settings:v1';
+ 
+ const sdk = () => (typeof puter !== 'undefined' ? puter : null);
+ 
++// Nextcloud: editor-specific features exposed by the bridge.
++export const nextcloud = () => sdk()?.nextcloud;
++
+ export function hasSDK() {
+   return !!sdk();
+ }

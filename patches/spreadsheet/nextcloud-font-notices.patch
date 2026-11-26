@@ -1,0 +1,18 @@
+diff --git a/src/spreadsheet/src/core/drawingml-raster.js b/src/spreadsheet/src/core/drawingml-raster.js
+--- a/src/spreadsheet/src/core/drawingml-raster.js
++++ b/src/spreadsheet/src/core/drawingml-raster.js
+@@ -10,10 +10,11 @@ const encode = text => {
+ const fontCache = new Map();
+ // Keep the notices with the redistributable families declared in fonts.css.
+ // Downloaded SVGs contain the original font bytes, unlike PNG clipboard output.
++// Nextcloud: font notices live under the editor's directory, alongside its other assets.
+ const fontNotices = new Map([
+-  ['carlito', ['/fonts/carlito/OFL.txt']],
+-  ['caladea', ['/fonts/caladea/README.txt', '/fonts/caladea/LICENSE.txt']],
+-  ['open sans', ['/fonts/opensans/README.txt', '/fonts/opensans/LICENSE.txt']],
++  ['carlito', ['fonts/carlito/OFL.txt']],
++  ['caladea', ['fonts/caladea/README.txt', 'fonts/caladea/LICENSE.txt']],
++  ['open sans', ['fonts/opensans/README.txt', 'fonts/opensans/LICENSE.txt']],
+ ]);
+ async function fontResource(url, text = false) {
+   if (!fontCache.has(url)) {

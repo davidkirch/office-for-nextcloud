@@ -1,0 +1,25 @@
+diff --git a/src/spreadsheet/src/lib/puter.js b/src/spreadsheet/src/lib/puter.js
+--- a/src/spreadsheet/src/lib/puter.js
++++ b/src/spreadsheet/src/lib/puter.js
+@@ -452,7 +452,8 @@ export function asksWhereToSave() {
+  */
+ export async function saveFileAs(blob, suggestedName) {
+   if (!canSaveFiles()) return null;
+-  const pending = sdk().ui.showSaveFilePicker(blob, suggestedName);
++  // Nextcloud: the edited name in the Save As picker still needs a workbook extension.
++  const pending = sdk().ui.showSaveFilePicker(blob, suggestedName, ...(nextcloud() ? [{ accept: ['.xlsx'] }] : []));
+   const item = await (pending?.undefinedOnCancel ?? pending);
+   if (!item) return null;
+   return { ...item, path: item.path, name: item.name || displayName(item.path), uid: item.uid || item.id || null };
+diff --git a/src/spreadsheet/src/views/editor.js b/src/spreadsheet/src/views/editor.js
+--- a/src/spreadsheet/src/views/editor.js
++++ b/src/spreadsheet/src/views/editor.js
+@@ -6227,6 +6227,8 @@ export function editorView({ doc, goHome, openPath, newDoc, templateDoc, importF
+   }
+ 
+   async function saveAs() {
++    // Nextcloud: a guest with nowhere to write a copy (a file link, a read-only folder) downloads it instead.
++    if (P.nextcloud()?.capabilities.saveCopy === false) { await exportFile('xlsx'); return; }
+     if (grid.editing && !grid.commitEdit()) return;
+     automate?.flush();
+     if (session.signedOut && (!await session.signIn() || destroyed)) return;

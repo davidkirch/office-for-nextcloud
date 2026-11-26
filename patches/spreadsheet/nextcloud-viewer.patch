@@ -1,0 +1,90 @@
+diff --git a/src/spreadsheet/src/lib/doc.js b/src/spreadsheet/src/lib/doc.js
+--- a/src/spreadsheet/src/lib/doc.js
++++ b/src/spreadsheet/src/lib/doc.js
+@@ -33,6 +33,7 @@ import * as P from './puter.js';
+ import { trackEvent } from './analytics.js';
+ import { session } from './session.js';
+ import { draftKey, liveDraftKey, draftRevision, draftRevisionAt, saveDraft, loadDraft, clearDraft, moveDraft, parkDraft, isUnsavedDraftKey, sameBook, draftKeyForFile, readableDraft, uniqueId } from './drafts.js';
++import { Replica } from '../collab/replica.js';
+ import { adoptVersionsByUid, listVersions, saveVersion, readVersion, dueForVersion, moveVersions, parkVersions, RESTORE_LABEL, OVERWRITE_LABEL } from './versions.js';
+ import { storageScope, accountStorageKey, isAccountScope, isProvisionalScope } from './account-storage.js';
+ import { optionState } from './option-state.js';
+@@ -569,7 +570,7 @@ export class Doc extends EventTarget {
+   }
+ 
+   _changed(type) {
+-    if (type === 'active-sheet' || this._destroyed) return;
++    if (type === 'active-sheet' || this._destroyed || this.viewer) return; // Nextcloud: a viewer's edits are taken back
+     if (this.collab) { this._sharedChanged(type); return; }
+     if (type === 'clean') {
+       // The book was declared clean without a save (columns fitted on open, say): nothing is pending.
+@@ -736,6 +737,8 @@ export class Doc extends EventTarget {
+   }
+ 
+   async _doSave(auto, force = false, recreate = false) {
++    // Nextcloud: a file opened to view has nothing of the user's to save, as a room viewer's has not.
++    if (this.viewer) { this.wb.markClean(); return true; }
+     if (this.roomFile) {
+       this._setStatus('error', sharedFileText());
+       if (!auto) throw new Error(sharedFileText());
+@@ -1174,6 +1177,8 @@ export class Doc extends EventTarget {
+     this.path = P.canonicalPath(target, written);
+     this.uid = written?.uid || written?.id || null; // another file, with its own decision
+     this.viewOnly = false; // the copy is the user's own
++    this.viewer?.detach(); // Nextcloud: and editable
++    this.viewer = null;
+     this.roomFile = false;
+     this.name = asked ? Doc.nameFor(this.path) : clean; // the dialog may have been given another name
+     this._lastVersionAt = undefined;
+@@ -1463,6 +1468,13 @@ export class Doc extends EventTarget {
+     // The bytes just read are what the file holds: kept, when small enough, so that the first save can read
+     // the file back and tell a rename away and back (or a trash restore) elsewhere from a change made there.
+     doc._written = bytes.byteLength <= COMPARE_MAX_BYTES ? new Blob([bytes]) : null;
++    // Nextcloud: a file this user may only read (a read-only share or link) opens to view. The workbook takes
++    // every edit back at once, as a room viewer's does (collab/replica.js); no draft is offered, it could not be saved.
++    if (P.nextcloud() && st?.writable === false) {
++      doc.viewOnly = true;
++      doc.viewer = new Replica(wb, { readOnly: true });
++      return doc;
++    }
+     // A draft holds edits that never reached Puter; only one clearly from before the file's last save is dropped,
+     // or one whose edits the file holds after all (the save landed, but the tab closed before the draft was cleared).
+     const key = doc.draftKey;
+diff --git a/src/spreadsheet/src/ui/grid.js b/src/spreadsheet/src/ui/grid.js
+--- a/src/spreadsheet/src/ui/grid.js
++++ b/src/spreadsheet/src/ui/grid.js
+@@ -3813,7 +3813,8 @@ export function createGrid(opts) {
+   }
+ 
+   function beginEdit({ text = null, mode = 'inplace', focusEditor = true, preserveRichText = text == null } = {}) {
+-    if (sheet()?.kind === 'chart') return null;
++    // Nextcloud: a file opened to view selects and copies, but opens no cell for typing.
++    if (opts.readOnly?.() || sheet()?.kind === 'chart') return null;
+     if (edit) return edit;
+     let { r, c } = sel.active;
+     const array = wb.fixedArrayAt(sheetId, r, c);
+diff --git a/src/spreadsheet/src/views/editor.js b/src/spreadsheet/src/views/editor.js
+--- a/src/spreadsheet/src/views/editor.js
++++ b/src/spreadsheet/src/views/editor.js
+@@ -452,6 +452,7 @@ export function editorView({ doc, goHome, openPath, newDoc, templateDoc, importF
+   const grid = createGrid({
+     wb,
+     sheetId: wb.activeSheetId,
++    readOnly: () => !!doc.viewer, // Nextcloud
+     autocorrect: autoCorrector,
+     // The entry is written: its last word, corrected, is a step of its own, so Ctrl/Cmd+Z brings back what was typed.
+     // Ctrl+Enter over a selection (`ranges`) corrects every cell it filled: only the active cell's was left as typed.
+@@ -7288,7 +7289,12 @@ export function editorView({ doc, goHome, openPath, newDoc, templateDoc, importF
+     refreshStatus();
+     toast(viewOnlyText(), { icon: 'eye', duration: 7000 });
+   }
+-  if (!session.signedOut) checkViewOnly();
++  if (doc.viewer) {
++    // Nextcloud: opened to view (see Doc.open); an edit made all the same is taken back, and says so.
++    const refused = () => toast(t('collabClient.viewOnly'), { icon: 'eye', duration: 4000 });
++    doc.viewer.addEventListener('refused', refused);
++    refused();
++  } else if (!session.signedOut) checkViewOnly();
+ 
+   // A saved book with links to other workbooks: its Startup Prompt says whether opening it updates them, offers to, or leaves them.
+   if (doc.path && wb.externalWorkbooks?.books?.some((b) => !b.kind) && wb.linkStartup !== 'none') {

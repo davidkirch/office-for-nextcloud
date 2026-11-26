@@ -1,0 +1,37 @@
+diff --git a/src/spreadsheet/src/lib/links.js b/src/spreadsheet/src/lib/links.js
+--- a/src/spreadsheet/src/lib/links.js
++++ b/src/spreadsheet/src/lib/links.js
+@@ -48,8 +48,9 @@ export function editHash(path, range = null) {
+ }
+ 
+ /** A full address that opens `path` with the range on `sheetName` selected. */
+-export function rangeLink({ origin, pathname }, path, sheetName, range) {
+-  return `${origin}${pathname}${editHash(path, `${quoteSheet(sheetName)}!${rangeName(range)}`)}`;
++export function rangeLink({ origin, pathname, search = '' }, path, sheetName, range) {
++  // Nextcloud: the query carries the credentials and launch context for a public link.
++  return `${origin}${pathname}${search}${editHash(path, `${quoteSheet(sheetName)}!${rangeName(range)}`)}`;
+ }
+ 
+ /**
+diff --git a/src/spreadsheet/src/main.js b/src/spreadsheet/src/main.js
+--- a/src/spreadsheet/src/main.js
++++ b/src/spreadsheet/src/main.js
+@@ -399,7 +399,8 @@ function openDriveItems(items) {
+   // The drop is a deliberate move on the app itself and outranks whatever is over it.
+   closeMenu();
+   closeAllModals();
+-  if (spreadsheet) { nav.openPath(item.path); return; }
++  // Nextcloud: the launch file arrives after boot too; a workbook's address (a range link's) outranks it.
++  if (spreadsheet) { if (!P.nextcloud() || parseHash().route !== 'edit') nav.openPath(item.path); return; }
+   const type = imageType(name);
+   const view = current?.view;
+   if (!type || !view?.acceptDrop) {
+@@ -467,7 +468,7 @@ async function boot() {
+   if (launchedPath) {
+     const p = launchedPath;
+     launchedPath = null;
+-    location.hash = `#/edit/${encodeURIComponent(p)}`;
++    if (!P.nextcloud() || parseHash().route !== 'edit') location.hash = `#/edit/${encodeURIComponent(p)}`; // Nextcloud: as above
+   }
+   // A file dropped on the loading screen opens now that there is somewhere to open it.
+   const dropped = droppedFile;
