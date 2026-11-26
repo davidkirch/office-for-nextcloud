@@ -1,4 +1,4 @@
-import { registerFileAction, DefaultType } from '@nextcloud/files'
+import { registerFileAction, DefaultType, getSidebar } from '@nextcloud/files'
 import { generateUrl } from '@nextcloud/router'
 import { getSharingToken, isPublicShare } from '@nextcloud/sharing/public'
 
@@ -35,6 +35,45 @@ if (shareId && /^\d+$/.test(shareId)) {
 	}, 250)
 }
 
+// Nextcloud 33-34: Files' sidebar only renders inside Files (NC 35 lets the editor page mount it), so there the
+// editor opens over Files' file list, with Files' own sidebar beside it.
+const inFiles = parseInt(window.OC?.config?.version, 10) < 35
+
+/** The editor over Files' content; the shim (js/puter-nextcloud.js) finds this page's puterOfficeHost as its parent. */
+function openOverFiles(node) {
+	const content = document.getElementById('app-content-vue')
+	if (!content || window.puterOfficeHost) return
+	const frame = document.createElement('iframe')
+	frame.src = `${generateUrl('/apps/puteroffice/edit')}?fileId=${node.fileid}&frame=1`
+	frame.title = node.basename
+	frame.allow = 'clipboard-read; clipboard-write; fullscreen'
+	frame.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;z-index:100;background:var(--color-main-background)'
+	// Files' navigation away: leaving the editor goes through its own Back (the close flow saves first).
+	const style = document.createElement('style')
+	style.textContent = '#content-vue > .app-navigation, .app-navigation-toggle-wrapper { display: none !important }'
+	const title = document.title
+	document.head.append(style)
+	content.append(frame)
+	window.puterOfficeHost = {
+		async share(path) {
+			const { nodeFor } = await import('./node.js')
+			getSidebar().open(await nodeFor(path), 'sharing')
+		},
+		close(dir) {
+			getSidebar().close()
+			frame.remove()
+			style.remove()
+			document.title = title
+			delete window.puterOfficeHost
+			window.OCP?.Files?.Router?.goToRoute(null, { view: 'files' }, { dir })
+		},
+		document() {}, // ponytail: Files' URL keeps the folder; a reload shows Files, not the editor.
+		title(text) {
+			document.title = `${text} - Nextcloud`
+		},
+	}
+}
+
 for (const [editor, { mimes, icon }] of Object.entries(EDITORS)) {
 	registerFileAction({
 		id: `puteroffice-${editor}`,
@@ -44,6 +83,10 @@ for (const [editor, { mimes, icon }] of Object.entries(EDITORS)) {
 		order: -10,
 		enabled: ({ nodes }) => nodes.length === 1 && mimes.includes(nodes[0].mime),
 		async exec({ nodes }) {
+			if (inFiles && !isPublicShare()) {
+				openOverFiles(nodes[0])
+				return null
+			}
 			// A public link's page: the public editor (PublicEditorController), the file's path within the share.
 			// Signed in: the editor page (EditorController), Nextcloud's header and Files' sidebar beside the editor.
 			window.location.href = isPublicShare()

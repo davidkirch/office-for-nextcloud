@@ -13,6 +13,7 @@ use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\ContentSecurityPolicy;
+use OCP\AppFramework\Http\RedirectResponse;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Files\File;
@@ -40,7 +41,7 @@ class EditorController extends Controller {
 	#[NoAdminRequired]
 	#[NoCSRFRequired]
 	#[FrontpageRoute(verb: 'GET', url: '/edit')]
-	public function edit(int $fileId): TemplateResponse {
+	public function edit(int $fileId, bool $frame = false): TemplateResponse|RedirectResponse {
 		$userFolder = $this->rootFolder->getUserFolder($this->userId);
 		$node = $userFolder->getFirstNodeById($fileId);
 		$editor = $node instanceof File ? (self::EDITORS[strtolower(pathinfo($node->getName(), PATHINFO_EXTENSION))] ?? null) : null;
@@ -49,12 +50,17 @@ class EditorController extends Controller {
 		}
 		// The shim expects a home-relative launch path, even if the first folder is named after the user.
 		$homePath = $userFolder->getRelativePath($node->getPath());
+		$src = $this->appManager->getAppWebPath(Application::APP_ID) . "/editors/$editor/index.html?path=" . rawurlencode($homePath) . self::v($this->appManager);
+		if ($frame) {
+			// Nextcloud 33-34: src/files.js shows the editor itself, over Files, beside Files' sidebar.
+			return new RedirectResponse($src);
+		}
 
 		$this->eventDispatcher->dispatchTyped(new LoadSidebar());
 		Util::addScript(Application::APP_ID, 'puteroffice-host');
 
 		$response = new TemplateResponse(Application::APP_ID, 'editor', [
-			'src' => $this->appManager->getAppWebPath(Application::APP_ID) . "/editors/$editor/index.html?path=" . rawurlencode($homePath) . self::v($this->appManager),
+			'src' => $src,
 			'title' => $node->getName(),
 		]);
 		$csp = new ContentSecurityPolicy();

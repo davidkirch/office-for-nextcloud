@@ -3,7 +3,7 @@
 # Puter Office for Nextcloud
 
 Opens office files from Nextcloud Files in the [Puter](https://github.com/HeyPuter/everything) editors.
-Spreadsheet (`.xlsx`), Documents (`.docx`) and Presentation (`.pptx`). Nextcloud 35.
+Spreadsheet (`.xlsx`), Documents (`.docx`) and Presentation (`.pptx`). Nextcloud 33 to 35.
 
 ## How it works
 
@@ -31,6 +31,9 @@ Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` s
   beside it. Share (Documents' Share menu, Spreadsheet's Share button, a Share button added to Presentation)
   opens that sidebar on Sharing; Back to Files goes to the document's folder. An editor opened on its own
   (`editors/<name>/index.html?path=…`) falls back to a popup of Files for sharing.
+- Nextcloud 33-34 can't show Files' sidebar outside Files, so there `src/files.js` opens the editor over Files'
+  file list instead (`edit?…&frame=1` redirects to the editor) and Share opens Files' sidebar beside it. Back
+  to Files closes the editor; a reload shows Files, not the editor.
 - Public links: on a share's page (Files' public view) the same action opens `/apps/puteroffice/s/{token}`
   (`PublicEditorController`, a `PublicShareController`: core's token and password checks). The editor reads
   and writes through the share's public WebDAV as "Guest"; a file link opens straight in the editor. Guests
@@ -62,7 +65,7 @@ Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` s
 
 ## Install
 
-Extract `puteroffice-<version>.tar.gz` into a Nextcloud 35 apps directory such as `custom_apps/`.
+Extract `puteroffice-<version>.tar.gz` into a Nextcloud 33-35 apps directory such as `custom_apps/`.
 Ensure Nextcloud can read the extracted `puteroffice/` directory, then run `occ app:enable puteroffice`
 as the web server user.
 
@@ -85,7 +88,7 @@ add `font/ttf ttf;` to the existing `types` block.
   and saving waits for them to drop out. A room's update log is not compacted (rooms last one session).
 - Documents shows "Connecting to the shared document…" for a moment after opening (at most 4 s) and ignores
   keys typed then; typing that starts before it clears loses its first characters.
-- Disabling the app drops the co-editing tables (Nextcloud 35 runs uninstall steps on disable); open rooms end.
+- Disabling the app drops the co-editing tables (Nextcloud runs uninstall steps on disable); open rooms end.
 
 ## Develop
 

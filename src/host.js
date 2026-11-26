@@ -1,17 +1,11 @@
 // The editor page (EditorController + templates/editor.php): the editor in an iframe, Files' sidebar beside it.
 // The editor's shim (js/puter-nextcloud.js) calls window.puterOfficeHost when it runs inside this page.
 import { getSidebar, View } from '@nextcloud/files'
-import { getClient, getDefaultPropfind, getRootPath, resultToNode } from '@nextcloud/files/dav'
 import { generateUrl } from '@nextcloud/router'
+import { nodeFor } from './node.js'
 
 const sidebar = getSidebar()
 sidebar.mount(document.getElementById('puteroffice-sidebar'))
-
-const client = getClient()
-async function nodeFor(path) {
-	const { data } = await client.stat(`${getRootPath()}${path}`, { details: true, data: getDefaultPropfind() })
-	return resultToNode(data)
-}
 
 // Outside the Files app the sidebar has no current folder or view, and Files' Sharing tab renders nothing
 // without them (NC 35). Give it what Files would: the file's folder, in the "All files" view.
