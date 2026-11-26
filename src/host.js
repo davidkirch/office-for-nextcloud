@@ -41,6 +41,11 @@ window.puterOfficeHost = {
 	close(dir) {
 		window.location.href = `${generateUrl('/apps/files/files')}?dir=${encodeURIComponent(dir).replace(/%2F/g, '/')}`
 	},
+	document(fileId) {
+		const url = new URL(window.location.href)
+		url.searchParams.set('fileId', fileId)
+		window.history.replaceState(window.history.state, '', url)
+	},
 	title(text) {
 		document.title = `${text} - Nextcloud`
 	},
