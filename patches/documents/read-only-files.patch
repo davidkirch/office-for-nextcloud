@@ -1,0 +1,221 @@
+diff --git a/src/documents/src/lib/doc.js b/src/documents/src/lib/doc.js
+index 9a12273..9188c71 100644
+--- a/src/documents/src/lib/doc.js
++++ b/src/documents/src/lib/doc.js
+@@ -258,7 +258,8 @@ export class Doc extends EventTarget {
+   /** The engine reports an edit. */
+   changed() {
+     // After the editor has closed (a content error, a reopen) nothing from it may be saved over the file.
+-    if (this._deleted || this._closed) return;
++    // Nextcloud: nor may anything be saved over a file this account can only read.
++    if (this._deleted || this._closed || this.readOnlyFile) return;
+     this.version += 1;
+     // Someone is at work: a failing save is tried again after the usual pauses, not the long ones it had earned.
+     this._retries = 0;
+@@ -561,6 +562,7 @@ export class Doc extends EventTarget {
+ 
+   /** Snapshot the current content now (saving first when needed). Resolves the version or null. */
+   async saveVersionNow(meta = {}) {
++    if (this.readOnlyFile) throw new Error('You can only view this file, so its versions cannot be named here.');
+     if (this.dirty || !this.path) await this.save();
+     return this._withFileLock(async () => {
+       if (!this.path) return null;
+@@ -578,7 +580,7 @@ export class Doc extends EventTarget {
+    */
+   keepFileVersion(meta = {}) {
+     return this._withFileLock(async () => {
+-      if (!versioning.enabled || !this.path || this._deleted) return null;
++      if (!versioning.enabled || !this.path || this._deleted || this.readOnlyFile) return null;
+       const v = await saveVersion(this.path, await P.readFile(this.path), { meta: { ...this.versionMeta?.(), ...meta }, uid: this.uid });
+       if (v) { this.lastVersionAt = v.time; this._versionsChanged(); }
+       return v;
+@@ -587,6 +589,7 @@ export class Doc extends EventTarget {
+ 
+   /** Restore under the file lock, preserving current content and any newer edits. */
+   async restoreVersion(versionPath, { stillWanted = () => true } = {}) {
++    if (this.readOnlyFile) throw new Error('You can only view this file, so an earlier version cannot be restored here.');
+     // Nextcloud: the version kept before restoring is the file's last save, so edits not saved yet are saved first.
+     if (this.dirty && this.exporter && !await this.save()) throw new Error('Your changes could not be saved, so nothing was restored.');
+     return this._withFileLock(async () => {
+@@ -672,6 +675,7 @@ export class Doc extends EventTarget {
+     const clean = P.documentStem(newName);
+     if (!clean) return 'Enter a name';
+     if (clean === this.name) return null;
++    if (this.readOnlyFile) return 'You can only view this file, so it cannot be renamed here.';
+     // A template being edited becomes a .docx copy at its first save: the name goes to that copy, not to the template file.
+     if (!this.path || (!this.isDocxPath && this.dirty)) {
+       // The first save would quietly become "Taken 2" if that name is in use;
+@@ -796,6 +800,8 @@ export class Doc extends EventTarget {
+         this._written = fingerprint(blob);
+         this.path = path;
+         this._placedAs = path;
++        // Nextcloud: a copy is the user's own to edit.
++        if (copy) this.readOnlyFile = st?.writable === false;
+         this.uid = st?.uid || st?.id || item.uid || null;
+         this.name = Doc.nameFor(path);
+         this.size = blob?.size ?? this.size;
+@@ -922,21 +928,24 @@ export class Doc extends EventTarget {
+   /* ---------- Constructors ---------- */
+ 
+   static async fromPath(path) {
++    // Nextcloud: the file's size, permissions and version come first, so a file too large to open is refused before it
++    // is downloaded also when nothing listed it (an address opened directly). A storage that cannot stat still reads.
++    const stat = await P.statFile(path).catch(() => null);
+     // A file the drive has listed as too large to open is refused before it is downloaded (P.knownFileSize).
+-    const size = P.knownFileSize(path), limit = HANWORD_IMPORTABLE.test(path) ? [OPEN_LIMITS.hanword, 'Hanword imports are limited to 32 MB per file.']
++    const size = P.knownFileSize(path) ?? stat?.size ?? null, limit = HANWORD_IMPORTABLE.test(path) ? [OPEN_LIMITS.hanword, 'Hanword imports are limited to 32 MB per file.']
+       : importKind(path) ? [MAX_TEXT_IMPORT_BYTES, TEXT_TOO_LARGE] : [OPEN_LIMITS.docx, `This editor currently opens DOCX files up to ${OPEN_LIMITS.docx / 1024 / 1024} MB.`];
+     if (size > limit[0]) throw Object.assign(new Error(limit[1]), { tooLarge: true });
+     // Arm conflict detection before the first edit, including a file deleted
+     // after opening. Metadata and bytes load together; a storage that cannot
+     // stat must still allow reading the document.
+-    const [stat, blob] = await Promise.all([
+-      /\.docx$/i.test(path) ? P.statFile(path).catch(() => null) : null,
+-      P.readFile(path), P.prepareDocumentPaths(),
+-    ]);
++    const [blob] = await Promise.all([P.readFile(path), P.prepareDocumentPaths()]);
+     // A Hanword, Markdown, HTML or text file on the drive (opened with this app from the Puter desktop, say) is imported
+     // as one from the device is: a new document. Opened as a .docx, it failed with "invalid zip data".
+     if (HANWORD_IMPORTABLE.test(path) || importKind(path)) return Doc.fromImportFile(new File([blob], P.displayName(path), { type: blob.type || '' }));
+-    return new Doc({ name: Doc.nameFor(path), path, uid: stat?.uid || stat?.id || null, blob, modified: stat?.modified });
++    const doc = new Doc({ name: Doc.nameFor(path), path, uid: stat?.uid || stat?.id || null, blob, modified: stat?.modified });
++    // Nextcloud: a file this account can only read (a read-only share) opens for viewing; downloads and copies still work.
++    doc.readOnlyFile = stat?.writable === false;
++    return doc;
+   }
+ 
+   /** Convert before opening: Hanword originals always become fresh DOCX copies. */
+diff --git a/src/documents/src/views/editor.js b/src/documents/src/views/editor.js
+index 33e74fe..a309870 100644
+--- a/src/documents/src/views/editor.js
++++ b/src/documents/src/views/editor.js
+@@ -374,7 +374,7 @@ export function editorView({ doc, goHome, newDoc, importFile, openPath, newFromT
+     } catch (e) { error(e); }
+   };
+   const save = async () => {
+-    if (pkg?.readOnly) return download();
++    if (pkg?.readOnly || doc.readOnlyFile) return download();
+     if (local) return download();
+     try {
+       await ready;
+@@ -1068,7 +1068,8 @@ export function editorView({ doc, goHome, newDoc, importFile, openPath, newFromT
+     // Editing, Reviewing and Viewing.
+     editingMode: () => !engine ? 'editing' : engine.viewOnly ? 'viewing' : reviewCommands.tracking ? 'reviewing' : 'editing',
+     setEditingMode(mode) {
+-      if (!engine || failed) return;
++      // Nextcloud: a file this account can only read stays in Viewing.
++      if (!engine || failed || (doc.readOnlyFile && mode !== 'viewing')) return;
+       if (mode === 'viewing') engine.setViewOnly(true);
+       else {
+         engine.setViewOnly(false);
+@@ -1077,7 +1078,7 @@ export function editorView({ doc, goHome, newDoc, importFile, openPath, newFromT
+       root.classList.toggle('is-viewing', !!engine.viewOnly);
+       update(); engine.focus();
+     },
+-    documentReadOnly: () => !!pkg?.readOnly,
++    documentReadOnly: () => !!pkg?.readOnly || !!doc.readOnlyFile,
+     // Language of the selection (w:lang) and whether it is proofed.
+     // Japanese text shows its East Asian language and Arabic its complex-script one (§17.3.2.20).
+     currentLanguage: () => engine ? selectionLanguage(engine.model) : 'en-US',
+@@ -1321,7 +1322,7 @@ export function editorView({ doc, goHome, newDoc, importFile, openPath, newFromT
+     newDocument: () => newDoc?.(), newFromTemplate: newFromTemplate ? id => newFromTemplate(id) : null, customTemplates: cloud ? () => listCustomTemplates() : null,
+     openDocument: () => openInput.click(), openPath: path => openPath?.(path), goHome: () => goHome?.(), recentDocuments: editorCommands.recentDocuments,
+     openFromCloud,
+-    readOnly: () => !engine || failed || !!pkg?.readOnly,
++    readOnly: () => !engine || failed || !!pkg?.readOnly || !!doc.readOnlyFile,
+     properties: () => (pkg ? pkg.coreProperties : {}),
+     setProperties: patch => { if (!pkg || pkg.readOnly || failed) return false; pkg.coreAuthor = session.username || pkg.coreAuthor; const changed = pkg.setCoreProperties(patch); if (changed) { doc.changed(); updateStatus(); } return changed; },
+     statistics: () => { if (!engine) return null; const stats = documentStatisticsOf(engine.session.body?.text ?? engine.model.text); return { pages: engine.printedPages().count, ...stats }; },
+@@ -1838,7 +1839,7 @@ export function editorView({ doc, goHome, newDoc, importFile, openPath, newFromT
+   }
+   function updateStatus() {
+     if (destroyed || failed) return;
+-    if (pkg?.readOnly) { renderStatus('Read only', 'monitor'); status.disabled = true; saveButton.disabled = true; return; }
++    if (pkg?.readOnly || doc.readOnlyFile) { renderStatus('Read only', 'monitor'); status.disabled = true; saveButton.disabled = true; return; }
+     const signedOut = !local && session.signedOut;
+     // A tab that leaves saving to the owner's has its edits safe only once the room has them.
+     const waiting = doc.writes === false && collab?.live?.status === 'offline' ? collab.live.pending : -1;
+@@ -2184,11 +2185,18 @@ export function editorView({ doc, goHome, newDoc, importFile, openPath, newFromT
+       return engine.exportAsync ? engine.exportAsync(pkg) : engine.export(pkg);
+     }, { busy: () => !!engine?.composition });
+     prepareSaveWhenIdle();
++    // Nextcloud: a file this account can only read opens in Viewing, until it is saved as a copy of the user's own.
++    if (doc.readOnlyFile) {
++      engine.setViewOnly(true);
++      root.classList.add('is-viewing');
++      const own = () => { if (doc.readOnlyFile || destroyed) return; doc.removeEventListener('path', own); editorCommands.setEditingMode('editing'); updateStatus(); };
++      doc.addEventListener('path', own);
++    }
+     if (pkg.fieldsRecalculated && !pkg.readOnly) doc.changed();
+     const previewIssues = [...(pkg.previewIssues || []), ...engine.storyLayout.unsupported.map(issue =>
+       `${issue.path}, page ${issue.page + 1}: ${issue.message}`)];
+     // A converted Hanword file says it is an editable copy, and lists what its conversion approximated.
+-    const notices = [importNotice(doc.importInfo), ...(pkg.readOnly ? previewNotice({ ...pkg, previewIssues }) : []), ...pictureFontNotice(pkg), ...omittedPictureNotice(omittedPictures), ...plainMarkdownNotice(!!readMarkdown?.plain)].filter(Boolean);
++    const notices = [doc.readOnlyFile ? el('div', {}, globalThis.puter?.nextcloud?.capabilities?.saveCopy === false ? 'You can only view this file. Download a copy to edit it.' : 'You can only view this file. Download it, or save a copy of your own to edit.') : null, importNotice(doc.importInfo), ...(pkg.readOnly ? previewNotice({ ...pkg, previewIssues }) : []), ...pictureFontNotice(pkg), ...omittedPictureNotice(omittedPictures), ...plainMarkdownNotice(!!readMarkdown?.plain)].filter(Boolean);
+     if (pkg.fieldRefreshIssues?.length) notices.push(el('div', {}, 'Some page references could not be updated. Cached results were retained. ', el('ul', {}, ...[...new Set(pkg.fieldRefreshIssues)].map(issue => el('li', {}, issue)))));
+     message.replaceChildren(...notices);
+     // update() may already have run while the editor attached; the script-font notice it added was just replaced.
+diff --git a/src/documents/src/views/version-history.js b/src/documents/src/views/version-history.js
+index 89b2397..27d4041 100644
+--- a/src/documents/src/views/version-history.js
++++ b/src/documents/src/views/version-history.js
+@@ -28,6 +28,8 @@ const timeLabel = time => new Date(time).toLocaleTimeString(undefined, { hour: '
+ 
+ export function createVersionHistory({ editor, pkg, doc, error, author, live = () => null, restoreFile, compare, onChange = () => {}, onPreview = () => {} }) {
+   let versions = [], preview = null, loading = null;
++  // Nextcloud: a file this account can only read keeps its versions as they are (no restoring, no names).
++  const readOnly = () => !!pkg()?.readOnly || !!doc.readOnlyFile;
+   const pane = sidePane({ title: 'Version History', label: 'Version History pane', className: 'vh-pane', onOpen: () => load(), onClose: () => { closePreview(); editor()?.focus(); } });
+   const list = el('div.vh-list', { role: 'list', 'aria-label': 'Saved versions' });
+   const saveNow = el('button.btn.btn-primary.btn-sm', { type: 'button', onclick: () => saveVersion() }, 'Save a Version Now');
+@@ -59,7 +61,7 @@ export function createVersionHistory({ editor, pkg, doc, error, author, live = (
+   async function load() {
+     status.textContent = '';
+     if (!doc.path) { list.replaceChildren(el('p.rv-empty', {}, 'Versions are kept once the document is saved to Puter.')); saveNow.disabled = true; return; }
+-    saveNow.disabled = !!pkg()?.readOnly;
++    saveNow.disabled = readOnly();
+     list.replaceChildren(el('p.rv-status', {}, 'Loading versions…'));
+     const request = loading = listVersions(doc.path, { uid: doc.uid }).then(async found => Promise.all(found.map(async v => ({ ...v, ...await readVersionMeta(v) }))));
+     try {
+@@ -84,8 +86,8 @@ export function createVersionHistory({ editor, pkg, doc, error, author, live = (
+         el('span.vh-item-meta', {}, [v.label ? timeLabel(v.time) : null, v.author ? `by ${v.author}` : null].filter(Boolean).join(' · ') || ' ')),
+       el('div.vh-item-actions', {},
+         el('button.btn.btn-ghost.btn-sm', { type: 'button', onclick: () => compareWith(v) }, 'Compare'),
+-        el('button.btn.btn-ghost.btn-sm', { type: 'button', onclick: () => nameVersion(v) }, v.label ? 'Rename' : 'Name'),
+-        el('button.btn.btn-ghost.btn-sm', { type: 'button', disabled: !!pkg()?.readOnly || !!v.current, onclick: () => restore(v) }, 'Restore')));
++        el('button.btn.btn-ghost.btn-sm', { type: 'button', disabled: readOnly(), onclick: () => nameVersion(v) }, v.label ? 'Rename' : 'Name'),
++        el('button.btn.btn-ghost.btn-sm', { type: 'button', disabled: readOnly() || !!v.current, onclick: () => restore(v) }, 'Restore')));
+   }
+ 
+   async function saveVersion() {
+@@ -98,10 +100,11 @@ export function createVersionHistory({ editor, pkg, doc, error, author, live = (
+       toast(label.trim() ? `Saved “${label.trim()}”` : 'Version saved');
+       await load();
+     } catch (e) { error(e); }
+-    finally { saveNow.disabled = !doc.path || !!pkg()?.readOnly; }
++    finally { saveNow.disabled = !doc.path || readOnly(); }
+   }
+ 
+   async function nameVersion(v) {
++    if (readOnly()) return;
+     const label = await promptDialog({ title: v.label ? 'Rename version' : 'Name version', label: 'Name', value: v.label || '', confirmLabel: 'Save' });
+     if (label === null) return;
+     try { const meta = await writeVersionMeta(v, { author: v.author, label: label.trim() }); Object.assign(v, meta); render(); }
+@@ -116,7 +119,7 @@ export function createVersionHistory({ editor, pkg, doc, error, author, live = (
+     closePreview();
+     previewTitle.textContent = versionName(v);
+     previewNote.textContent = 'Read only';
+-    previewRestore.disabled = !!pkg()?.readOnly || !!v.current; // Nextcloud: the current version is the file itself
++    previewRestore.disabled = readOnly() || !!v.current; // Nextcloud: the current version is the file itself
+     previewNode.hidden = false;
+     previewHost.replaceChildren(el('p.rv-status', {}, 'Opening…'));
+     const token = preview = { version: v, engine: null };
+@@ -155,7 +158,7 @@ export function createVersionHistory({ editor, pkg, doc, error, author, live = (
+   }
+ 
+   async function restore(v) {
+-    const engine = editor(); if (!engine || pkg()?.readOnly) return;
++    const engine = editor(); if (!engine || readOnly()) return;
+     const shared = !!live();
+     const ok = await confirmDialog({ title: 'Restore this version?', danger: false, confirmLabel: 'Restore',
+       message: shared ? `The document goes back to “${versionName(v)}” for everyone editing it. You can undo this.` : `The document goes back to “${versionName(v)}”. The current version is kept in the history.` });

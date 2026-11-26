@@ -1,7 +1,72 @@
-diff -ru a/src/documents/src/views/version-history.js b/src/documents/src/views/version-history.js
---- a/src/documents/src/views/version-history.js	2026-11-24 03:24:10
-+++ b/src/documents/src/views/version-history.js	2026-11-24 11:08:43
-@@ -32,7 +32,7 @@
+diff --git a/src/documents/src/lib/doc.js b/src/documents/src/lib/doc.js
+index 92257cf..9a12273 100644
+--- a/src/documents/src/lib/doc.js
++++ b/src/documents/src/lib/doc.js
+@@ -46,8 +46,8 @@ const TEXT_TOO_LARGE = 'This file is too large to import as text. Files up to 20
+  * limit (lib/hwp/binary.js LIMITS.file), kept here so neither module loads with this one; tests keep them equal.
+  */
+ export const OPEN_LIMITS = { docx: 64 * 1024 * 1024, hanword: 32 * 1024 * 1024 };
+-/** Version snapshots after saves; tests switch them off. */
+-export const versioning = { enabled: true };
++/** Version snapshots after saves; tests switch them off. Nextcloud: none where there is no version history (a guest's). */
++export const versioning = { enabled: globalThis.puter?.nextcloud?.capabilities?.versions !== false };
+ /** A published page following renames and deletions; tests switch it off. */
+ export const publishing = { enabled: true };
+ 
+@@ -587,6 +587,8 @@ export class Doc extends EventTarget {
+ 
+   /** Restore under the file lock, preserving current content and any newer edits. */
+   async restoreVersion(versionPath, { stillWanted = () => true } = {}) {
++    // Nextcloud: the version kept before restoring is the file's last save, so edits not saved yet are saved first.
++    if (this.dirty && this.exporter && !await this.save()) throw new Error('Your changes could not be saved, so nothing was restored.');
+     return this._withFileLock(async () => {
+       if (this._deleted || !this.path) throw new Error('This document is no longer open');
+       let path = this.path;
+@@ -610,7 +612,7 @@ export class Doc extends EventTarget {
+         if (this._snapshotting) await this._snapshotting;
+         const current = await this.toBlob();
+         checkCurrent();
+-        const recovery = await saveVersion(path, current, { uid: this.uid });
++        const recovery = await saveVersion(path, current, { uid: this.uid, meta: { ...this.versionMeta?.(), label: 'Before restore' } });
+         if (!recovery) throw new Error('Could not keep a recovery version');
+         this.lastVersionAt = recovery.time;
+         checkCurrent();
+diff --git a/src/documents/src/views/backstage.js b/src/documents/src/views/backstage.js
+index bce4019..fccc8fe 100644
+--- a/src/documents/src/views/backstage.js
++++ b/src/documents/src/views/backstage.js
+@@ -178,7 +178,7 @@ export function createBackstage(api) {
+         if (!stillShowing(req)) return;
+         versions.replaceChildren(...(list.length ? list.map(v => el('div.bs-row', { role: 'listitem' },
+           commandIconEl('history', 20), el('span.bs-row-main', {}, el('strong', {}, new Date(v.time).toLocaleString()), el('span', {}, relativeTime(v.time))),
+-          el('button.btn.btn-sm.btn-outline', { type: 'button', disabled: readOnly, onclick: () => api.restoreVersion(v) }, 'Restore'))) : [el('p.bs-muted', {}, 'No earlier versions yet.')]));
++          el('button.btn.btn-sm.btn-outline', { type: 'button', disabled: readOnly || !!v.current, onclick: () => api.restoreVersion(v) }, 'Restore'))) : [el('p.bs-muted', {}, 'No earlier versions yet.')]));
+       }).catch(() => { if (stillShowing(req)) versions.replaceChildren(el('p.bs-muted', {}, 'Could not load the version history.')); });
+     };
+     if (versionsSection) { loadVersions(request); reloadVersions = () => { if (stillShowing(request)) loadVersions(request); }; }
+diff --git a/src/documents/src/views/editor.js b/src/documents/src/views/editor.js
+index 6ceea80..83053f0 100644
+--- a/src/documents/src/views/editor.js
++++ b/src/documents/src/views/editor.js
+@@ -1327,7 +1327,12 @@ export function editorView({ doc, goHome, newDoc, importFile, openPath, newFromT
+     versions: cloud && versioning.enabled ? () => (doc.path ? listVersions(doc.path, { uid: doc.uid }) : Promise.resolve([])) : null,
+     versionsAvailable: () => !!doc.path,
+     // A version that could not be written says so, as the Version History pane does.
+-    saveVersionNow: () => doc.saveVersionNow().then(v => { if (!v) throw new Error('The version could not be saved.'); toast('Version saved'); }).catch(e => { if (!destroyed) error(e); }),
++    // Nextcloud: every save is a version already; saving one now gives it a name.
++    saveVersionNow: async () => {
++      const label = await promptDialog({ title: 'Save a version', label: 'Name', placeholder: 'For example: Draft for review', confirmLabel: 'Save Version' });
++      if (label === null || destroyed) return;
++      return doc.saveVersionNow({ label }).then(v => { if (!v) throw new Error('The version could not be saved.'); toast(`Saved “${label}”`); }).catch(e => { if (!destroyed) error(e); });
++    },
+     // Replacing the file of a shared document would be undone by the room when it reopens; the room restores it instead.
+     restoreVersion: async version => { if (!collab.live) return restoreVersionFile(version); if (await versionHistory.restore(version)) backstage.close({ focus: true }); },
+     exportAs: kind => editorCommands.exportAs(kind),
+diff --git a/src/documents/src/views/version-history.js b/src/documents/src/views/version-history.js
+index 0e709e6..f0e2155 100644
+--- a/src/documents/src/views/version-history.js
++++ b/src/documents/src/views/version-history.js
+@@ -32,7 +32,7 @@ export function createVersionHistory({ editor, pkg, doc, error, author, live = (
    const list = el('div.vh-list', { role: 'list', 'aria-label': 'Saved versions' });
    const saveNow = el('button.btn.btn-primary.btn-sm', { type: 'button', onclick: () => saveVersion() }, 'Save a Version Now');
    const status = el('p.vh-status', { role: 'status', 'aria-live': 'polite' });
@@ -10,3 +75,53 @@ diff -ru a/src/documents/src/views/version-history.js b/src/documents/src/views/
  
    /* ---- The read-only preview beside the document ---- */
    const previewHost = el('div.vh-preview-host', { 'aria-label': 'Version pages' });
+@@ -85,13 +85,13 @@ export function createVersionHistory({ editor, pkg, doc, error, author, live = (
+       el('div.vh-item-actions', {},
+         el('button.btn.btn-ghost.btn-sm', { type: 'button', onclick: () => compareWith(v) }, 'Compare'),
+         el('button.btn.btn-ghost.btn-sm', { type: 'button', onclick: () => nameVersion(v) }, v.label ? 'Rename' : 'Name'),
+-        el('button.btn.btn-ghost.btn-sm', { type: 'button', disabled: !!pkg()?.readOnly, onclick: () => restore(v) }, 'Restore')));
++        el('button.btn.btn-ghost.btn-sm', { type: 'button', disabled: !!pkg()?.readOnly || !!v.current, onclick: () => restore(v) }, 'Restore')));
+   }
+ 
+   async function saveVersion() {
+     saveNow.disabled = true;
+     try {
+-      const label = await promptDialog({ title: 'Save a version', label: 'Name (optional)', placeholder: 'For example: Draft for review', confirmLabel: 'Save Version' });
++      const label = await promptDialog({ title: 'Save a version', label: 'Name', placeholder: 'For example: Draft for review', confirmLabel: 'Save Version' });
+       if (label === null) return;
+       const v = await doc.saveVersionNow({ author: author(), label: label.trim() });
+       if (!v) throw new Error('The version could not be saved.');
+@@ -108,7 +108,13 @@ export function createVersionHistory({ editor, pkg, doc, error, author, live = (
+     catch (e) { error(e); }
+   }
+ 
+-  const readBytes = async v => new Uint8Array(await (await P.readFile(v.path)).arrayBuffer());
++  // Nextcloud: the current version is read from the file itself (lib/versions.js), which must not count as this page
++  // having seen a save made elsewhere: the version its next save replaces stays the one it had.
++  const readBytes = async v => {
++    const nc = globalThis.puter?.nextcloud, seen = v.current ? nc?.etag?.(v.path) : null;
++    try { return new Uint8Array(await (await P.readFile(v.path)).arrayBuffer()); }
++    finally { if (seen) nc.adoptEtag(v.path, seen); }
++  };
+   const versionName = v => v.label || `${dayLabel(v.time)} ${timeLabel(v.time)}`;
+ 
+   async function open(v) {
+@@ -116,7 +122,7 @@ export function createVersionHistory({ editor, pkg, doc, error, author, live = (
+     closePreview();
+     previewTitle.textContent = versionName(v);
+     previewNote.textContent = 'Read only';
+-    previewRestore.disabled = !!pkg()?.readOnly;
++    previewRestore.disabled = !!pkg()?.readOnly || !!v.current; // Nextcloud: the current version is the file itself
+     previewNode.hidden = false;
+     previewHost.replaceChildren(el('p.rv-status', {}, 'Opening…'));
+     const token = preview = { version: v, engine: null };
+@@ -162,6 +168,9 @@ export function createVersionHistory({ editor, pkg, doc, error, author, live = (
+     if (!ok) return false;
+     try {
+       if (!shared) { closePreview(); pane.close({ quiet: true }); await restoreFile(v); return; }
++      // Nextcloud: the document as it is now is kept first, as a version named "Before restore" (edits not saved yet
++      // are saved for it), by the tab that saves the file; the restore waits for it, and does not happen without it.
++      if (globalThis.puter?.nextcloud && doc.writes !== false && !await doc.saveVersionNow({ label: 'Before restore' })) throw new Error('The document as it is now could not be kept, so nothing was restored.');
+       const api = engineApi();
+       // Opened afresh even when it is the version shown: the preview's pictures close with it, and the restored
+       // document needs its own decoded ones (a picture or drawing only the version has would otherwise not draw).

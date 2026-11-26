@@ -14,21 +14,43 @@ export const VERSIONS_DIR = 'Documents/.versions';
 export const ELSEWHERE_VERSIONS_DIR = 'Documents/.versions-by-id';
 
 const fileRef = (path, uid) => (uid ? { path, uid } : path);
-const entry = (v) => ({ path: v.path, name: v.label || new Date(v.at).toISOString(), time: v.at, size: v.size, label: v.label, author: v.author });
+// `version`: the version's DAV address, which names it. `file`: the file it is a version of, to check a name took.
+const entry = (v, file) => ({ path: v.path, version: v.path, file, name: v.label || new Date(v.at).toISOString(), time: v.at, size: v.size, label: v.label, author: v.author });
+/** The editors' own names, which never replace one the user gave the same version. */
+const APP_LABELS = ['Before the shared changes', 'Before restore'];
 
-/** The document's versions, newest first: { path, name, time, size, label, author } (the current one only when named). */
+/**
+ * The document's versions, newest first: { path, name, time, size, label, author } (the current one only when named).
+ * The current version is the file itself (Nextcloud serves no copy of it under versions/): it is read from the file,
+ * and marked `current`, as there is nothing to restore.
+ */
 export async function listVersions(path, { uid = null } = {}) {
   if (!path && !uid) return [];
-  return (await nc().list(fileRef(path, uid))).filter((v) => !v.current || v.label).map(entry);
+  const file = fileRef(path, uid);
+  return (await nc().list(file)).filter((v) => !v.current || v.label)
+    .map((v) => (v.current ? { ...entry(v, file), path: path || v.path, current: true } : entry(v, file)));
 }
 
-/** Name the state the file has now (its last save) when a label is given; every save is a version already. */
+/** PROPPATCH answers 207 whether or not the name was kept: the listing tells. */
+async function checkLabel(file, url, label) {
+  if (!file) return;
+  const kept = (await nc().list(file)).find((v) => v.path === url);
+  if (kept && kept.label !== label) throw new Error('Nextcloud did not keep the name for this version.');
+}
+
+/**
+ * Name the state the file has now (its last save). Every save is a version already: without a name there is no new
+ * version to make, and null says so (the editors ask for a name, and save pending edits first).
+ */
 export async function saveVersion(path, blob, { now = Date.now(), meta = null, uid = null } = {}) {
   if (!path || !blob) return null;
-  // The app's own label (live editing's "Before the shared changes") never replaces a name the user gave.
-  const label = meta?.label ? clipText(String(meta.label), 120) : '';
-  const named = label ? await nc().labelCurrent(fileRef(path, uid), label, { replace: label !== 'Before the shared changes' }) : null;
-  return named ? entry(named) : { path: null, name: '', time: now, size: blob.size };
+  const label = meta?.label ? clipText(String(meta.label).trim(), 120) : '';
+  if (!label) return null;
+  const file = fileRef(path, uid);
+  // The app's own labels ("Before restore", live editing's "Before the shared changes") never replace a name the user gave.
+  const named = await nc().labelCurrent(file, label, { replace: !APP_LABELS.includes(label) });
+  if (named?.label === label) await checkLabel(file, named.path, label);
+  return named ? entry(named, file) : null;
 }
 
 export async function readVersionMeta(version) {
@@ -36,7 +58,9 @@ export async function readVersionMeta(version) {
 }
 export async function writeVersionMeta(version, meta) {
   const clean = { author: clipText(String(meta.author || ''), 120), label: clipText(String(meta.label || ''), 120) };
-  await nc().label(version.path, clean.label);
+  const url = version.version || version.path;
+  await nc().label(url, clean.label);
+  await checkLabel(version.file, url, clean.label);
   return clean;
 }
 export const metaPath = (versionPath) => versionPath;

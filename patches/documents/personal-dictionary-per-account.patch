@@ -1,0 +1,29 @@
+diff --git a/src/documents/src/lib/spelling.js b/src/documents/src/lib/spelling.js
+index 30e23ab..2b56e7d 100644
+--- a/src/documents/src/lib/spelling.js
++++ b/src/documents/src/lib/spelling.js
+@@ -3,6 +3,8 @@
+  * dictionary. The word list is the vendored en_US Hunspell dictionary (SCOWL), loaded on first use.
+  */
+ 
++import { accountKey } from './account-key.js';
++
+ const PERSONAL_KEY = 'documents:dictionary';
+ 
+ /** The default proofing options: skip words in UPPERCASE, words with numbers, and internet and file addresses. */
+@@ -123,12 +125,13 @@ export function rankSuggestions(word, suggestions, limit = 6) {
+ }
+ 
+ export function personalWords() {
+-  try { const list = JSON.parse(localStorage.getItem(PERSONAL_KEY) || '[]'); return Array.isArray(list) ? list.filter(w => typeof w === 'string') : []; }
++  // Nextcloud: this browser storage is shared by every account of the Nextcloud: each keeps its own words.
++  try { const list = JSON.parse(localStorage.getItem(accountKey(PERSONAL_KEY)) || '[]'); return Array.isArray(list) ? list.filter(w => typeof w === 'string') : []; }
+   catch { return []; }
+ }
+ export function addPersonalWord(word) {
+   const list = personalWords();
+-  if (!list.includes(word)) { list.push(word); try { localStorage.setItem(PERSONAL_KEY, JSON.stringify(list.slice(-5000))); } catch { /* storage full or blocked */ } }
++  if (!list.includes(word)) { list.push(word); try { localStorage.setItem(accountKey(PERSONAL_KEY), JSON.stringify(list.slice(-5000))); } catch { /* storage full or blocked */ } }
+ }
+ 
+ /**

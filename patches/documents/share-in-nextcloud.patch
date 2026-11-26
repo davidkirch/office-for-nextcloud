@@ -1,7 +1,7 @@
-diff -ru a/src/documents/src/views/editor.js b/src/documents/src/views/editor.js
---- a/src/documents/src/views/editor.js	2026-11-24 03:24:10
-+++ b/src/documents/src/views/editor.js	2026-11-24 11:15:19
-@@ -1092,6 +1092,7 @@
+diff --git a/src/documents/src/views/editor.js b/src/documents/src/views/editor.js
+--- a/src/documents/src/views/editor.js
++++ b/src/documents/src/views/editor.js
+@@ -1119,6 +1119,7 @@
      versionHistory: cloud && versioning.enabled ? () => backstage.open('info', { scrollTo: 'bs-versions' }) : null,
      publishWeb: cloud && publishing.enabled && P.canHost() ? () => backstage.open('share') : null,
      shareItems: cloud ? () => [
@@ -9,3 +9,25 @@ diff -ru a/src/documents/src/views/editor.js b/src/documents/src/views/editor.js
        ...(publishing.enabled && P.canHost() ? [{ label: 'Publish to the Web…', icon: 'share', disabled: !engine || failed, onSelect: () => backstage.open('share') }] : []),
        { label: 'Send a Copy (.docx)', icon: 'download', disabled: !engine || failed, onSelect: download },
        { label: 'Send as PDF', icon: 'pdf', disabled: !engine || failed, onSelect: () => savePdf() },
+@@ -1291,7 +1292,7 @@
+   Object.assign(editorCommands, collab.commands, assistant.commands, { autoSave: ({ enabled } = {}) => editorCommands.setAutosave?.(!!enabled) });
+   if (cloud && versioning.enabled) editorCommands.versionHistory = () => versionHistory.open();
+   const collabShareItems = editorCommands.shareItems;
+-  editorCommands.shareItems = () => [...collab.shareItems(), ...(collabShareItems?.() || [{ label: 'Download a Copy (.docx)', icon: 'download', disabled: !engine || failed, onSelect: download }])];
++  editorCommands.shareItems = globalThis.puter?.nextcloud?.capabilities?.share === false ? null : () => [...collab.shareItems(), ...(collabShareItems?.() || [{ label: 'Download a Copy (.docx)', icon: 'download', disabled: !engine || failed, onSelect: download }])];
+   const collabExtendTab = editorCommands.extendTab;
+   editorCommands.extendTab = (id, kit) => [...(collabExtendTab?.(id, kit) || []), ...collab.extendTab(id, kit)];
+   const collabExtendMenu = editorCommands.extendMenu;
+@@ -1376,8 +1377,10 @@
+         return el('figure.bs-page', {}, thumb, el('figcaption', {}, `Page ${i + 1}`));
+       }), ...(sheets.length > max ? [el('p.bs-muted', {}, `and ${sheets.length - max} more`)] : []));
+     },
+-    shareAvailable: () => true,
+-    shareWithPeople: () => collab.share(),
++    // Nextcloud: a guest on a public link shares nothing (no invitations of the editor's own either); downloads stay
++    // in the File menu.
++    shareAvailable: () => globalThis.puter?.nextcloud?.capabilities?.share !== false,
++    shareWithPeople: globalThis.puter?.nextcloud?.capabilities?.share === false ? null : () => collab.share(),
+     openVersionHistory: cloud && versioning.enabled ? () => versionHistory.open() : null,
+     publish: canPublish() || (cloud && publishing.enabled && P.canHost()) ? async () => {
+       await ready; if (!engine || failed) throw new Error('The document is not open.');

@@ -1,0 +1,33 @@
+diff --git a/src/documents/src/views/editor.js b/src/documents/src/views/editor.js
+--- a/src/documents/src/views/editor.js
++++ b/src/documents/src/views/editor.js
+@@ -374,6 +374,7 @@
+     } catch (e) { error(e); }
+   };
+   const save = async () => {
++    if (collab.connecting) return;
+     if (pkg?.readOnly || doc.readOnlyFile) return download();
+     if (local) return download();
+     try {
+@@ -1862,6 +1863,12 @@
+       : doc.dirty ? ['Unsaved changes', 'cloudOff', 'unsaved']
+       : local ? ['On this device', 'monitor', 'local']
+       : doc.path ? ['Saved to Puter', 'cloud', 'saved'] : ['Not saved yet', 'cloud', 'unsaved'];
++    if (collab.connecting && engine) {
++      renderStatus('Connecting…', 'spinner', 'saving');
++      status.disabled = true;
++      saveButton.disabled = true;
++      return;
++    }
+     renderStatus(label, name, state);
+     if (label === 'Shared · open its file to save') status.title = 'You own this shared document. Changes made here are kept with it, and saved to its file when you open it from your documents';
+     if (waiting >= 0) status.title = waiting ? `Offline: ${waiting === 1 ? 'a change is' : `${waiting} changes are`} waiting to reach the others` : 'Offline: the shared document cannot be reached';
+@@ -2197,7 +2204,7 @@
+       const own = () => { if (doc.readOnlyFile || destroyed) return; doc.removeEventListener('path', own); editorCommands.setEditingMode('editing'); updateStatus(); };
+       doc.addEventListener('path', own);
+     }
+-    if (pkg.fieldsRecalculated && !pkg.readOnly) doc.changed();
++    if (pkg.fieldsRecalculated && !pkg.readOnly && !collab.connecting) doc.changed();
+     const previewIssues = [...(pkg.previewIssues || []), ...engine.storyLayout.unsupported.map(issue =>
+       `${issue.path}, page ${issue.page + 1}: ${issue.message}`)];
+     // A converted Hanword file says it is an editable copy, and lists what its conversion approximated.

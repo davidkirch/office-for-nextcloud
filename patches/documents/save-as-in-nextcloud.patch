@@ -1,0 +1,52 @@
+diff --git a/src/documents/src/lib/puter.js b/src/documents/src/lib/puter.js
+index 881e6a2..6e1c5d2 100644
+--- a/src/documents/src/lib/puter.js
++++ b/src/documents/src/lib/puter.js
+@@ -367,7 +367,9 @@ export const DIALOG_FOCUS_MS = 300;
+  */
+ export async function saveFileAs(blob, suggestedName) {
+   if (!canSaveFiles()) return null;
+-  const asked = sdk().ui.showSaveFilePicker(blob, suggestedName);
++  // Nextcloud: the dialog keeps the name's extension (.docx, or a read-only original's own), and checks for a file of
++  // that name, with it.
++  const asked = sdk().ui.showSaveFilePicker(blob, suggestedName, { accept: [(/\.[^./]+$/.exec(suggestedName || '')?.[0] || '.docx').toLowerCase()] });
+   const done = new AbortController();
+   try {
+     const item = await Promise.race([asked?.undefinedOnCancel ?? asked, backInWindow(done.signal)]);
+diff --git a/src/documents/src/views/editor.js b/src/documents/src/views/editor.js
+index fdc7e5c..5938341 100644
+--- a/src/documents/src/views/editor.js
++++ b/src/documents/src/views/editor.js
+@@ -1054,6 +1054,8 @@ export function editorView({ doc, goHome, newDoc, importFile, openPath, newFromT
+     return fn();
+   };
+   const cloud = !local;
++  // Nextcloud: where nothing can be saved besides the file itself (a guest on a link to one file), copies are downloads.
++  const copies = cloud && globalThis.puter?.nextcloud?.capabilities?.saveCopy !== false;
+   const canPublish = () => cloud && publishing.enabled && P.canHost() && !!doc.path;
+   let statusBar = null, backstage = null, keymap = null;
+   const STATUS_HIDDEN = 'documents:statusbar-hidden';
+@@ -1334,9 +1336,9 @@ export function editorView({ doc, goHome, newDoc, importFile, openPath, newFromT
+     // Replacing the file of a shared document would be undone by the room when it reopens; the room restores it instead.
+     restoreVersion: async version => { if (!collab.live) return restoreVersionFile(version); if (await versionHistory.restore(version)) backstage.close({ focus: true }); },
+     exportAs: kind => editorCommands.exportAs(kind),
+-    save: () => save(), download, saveTemplate: cloud ? saveTemplate : null, savePdf: () => savePdf(), rename: cloud ? () => { title.focus(); title.select(); } : null,
++    save: () => save(), download, saveTemplate: copies ? saveTemplate : null, savePdf: () => savePdf(), rename: cloud ? () => { title.focus(); title.select(); } : null,
+     saveStatus: () => status.getAttribute('aria-label'),
+-    saveAs: cloud ? async name => {
++    saveAs: copies ? async name => {
+       try { await ready; if (!engine || failed) return 'The document is not open.'; engine.finishComposition(); if (session.signedOut && !await session.signIn()) return 'Sign in to save a copy.'; }
+       catch (e) { return e?.message || String(e); }
+       const failure = await doc.saveAs(name, { stillWanted: () => !destroyed });
+@@ -1344,9 +1346,9 @@ export function editorView({ doc, goHome, newDoc, importFile, openPath, newFromT
+       return failure;
+     } : null,
+     // "Report copy", as Puter's Save dialog suggests below, or "Report copy 2" when that is taken.
+-    copyName: cloud ? async () => P.stripExtension(await P.uniqueName(`${P.documentStem(doc.name) || 'Untitled document'} copy${doc.copyExtension}`)) : null,
++    copyName: copies ? async () => P.stripExtension(await P.uniqueName(`${P.documentStem(doc.name) || 'Untitled document'} copy${doc.copyExtension}`)) : null,
+     // Inside the Puter desktop Save a copy asks where, with Puter's Save dialog, rather than for a name in the app folder.
+-    saveCopyWhere: cloud && P.asksWhereToSave() ? async () => {
++    saveCopyWhere: copies && P.asksWhereToSave() ? async () => {
+       try { await ready; if (!engine || failed) return 'The document is not open.'; engine.finishComposition(); if (session.signedOut && !await session.signIn()) return 'Sign in to save a copy.'; }
+       catch (e) { return e?.message || String(e); }
+       const failure = await doc.saveCopy({ stillWanted: () => !destroyed });

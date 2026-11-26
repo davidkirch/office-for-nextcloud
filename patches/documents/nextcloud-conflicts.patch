@@ -1,0 +1,79 @@
+diff --git a/src/documents/src/lib/doc.js b/src/documents/src/lib/doc.js
+index 1b98086..92257cf 100644
+--- a/src/documents/src/lib/doc.js
++++ b/src/documents/src/lib/doc.js
+@@ -477,7 +477,9 @@ export class Doc extends EventTarget {
+     // The drive's time stamps count whole seconds: another window's write in the same second as this window's last
+     // one leaves the time stamp as it was, and was written over. Its size, which the stat already gives, tells most
+     // such writes apart from the file this window last read or wrote.
+-    const changed = stat.modified != null && (String(stat.modified) !== String(this._remoteModified)
++    // Nextcloud: the file's ETag tells every change apart, one of the same size in the same second too.
++    const seen = stat.etag && globalThis.puter?.nextcloud?.etag?.(path), tag = e => String(e).replace(/^W\//, '').replaceAll('"', '');
++    const changed = seen ? tag(stat.etag) !== tag(seen) : stat.modified != null && (String(stat.modified) !== String(this._remoteModified)
+       || stat.size != null && this._written?.size != null && stat.size !== this._written.size);
+     if (changed && await this._ownLostWrite(path, stat)) return null;
+     if (changed) return conflict('This document was changed in another window. Use Save a copy to keep your changes, or reopen it to see theirs');
+@@ -492,6 +494,8 @@ export class Doc extends EventTarget {
+     const sent = this._unconfirmed;
+     if (!sent || sent.path !== path || !await holds(path, stat, sent.blob)) return false;
+     this._remoteModified = stat.modified;
++    // Nextcloud: the next write goes over this version of the file, the one this window wrote.
++    if (stat.etag) globalThis.puter?.nextcloud?.adoptEtag?.(path, stat.etag);
+     this._unconfirmed = null;
+     return true;
+   }
+@@ -512,6 +516,8 @@ export class Doc extends EventTarget {
+     if (!await matches(st.path, st, print)) return false;
+     if (this.path !== path || this._deleted || this._closed) return false;
+     this._remoteModified = st.modified ?? null;
++    // Nextcloud: it holds what this window wrote, so the next write goes over that version, at its new address.
++    if (st.etag) globalThis.puter?.nextcloud?.adoptEtag?.(to, st.etag);
+     this.path = to;
+     this.name = Doc.nameFor(to);
+     // A file outside the app folder keeps its history by its id, and is listed from the record of files made elsewhere.
+diff --git a/src/documents/src/views/editor.js b/src/documents/src/views/editor.js
+index 14e5e6b..6ceea80 100644
+--- a/src/documents/src/views/editor.js
++++ b/src/documents/src/views/editor.js
+@@ -47,7 +47,7 @@ import { openFontPicker } from './font-picker.js';
+ import { openFontFiles } from './font-files.js';
+ import { openMenu } from '../ui/menu.js';
+ import { announce, toast } from '../ui/toast.js';
+-import { confirmDialog, promptDialog } from '../ui/modal.js';
++import { confirmDialog, openModal, promptDialog } from '../ui/modal.js';
+ import { saveAsTemplate, templateExists, TEMPLATE_FOLDER } from '../lib/customtemplates.js';
+ import { accountControls } from '../ui/appmenu.js';
+ import { cycleRegions } from './regions.js';
+@@ -382,7 +382,31 @@ export function editorView({ doc, goHome, newDoc, importFile, openPath, newFromT
+       engine.finishComposition();
+       if (session.signedOut && !await session.signIn()) return;
+       await doc.save();
+-    } catch (e) { error(e); }
++    } catch (e) {
++      // Nextcloud: a save refused because the file changed elsewhere asks what to do with the edits.
++      if (e?.conflict && doc.path && globalThis.puter?.nextcloud?.overwrite && !destroyed) return resolveConflict(e);
++      error(e);
++    }
++  };
++  // Nextcloud: keep the edits in a copy (a download where no copy can be made here), or, once the user says so, write them
++  // over the version saved elsewhere (puter.nextcloud.overwrite makes it the one this save replaces).
++  const resolveConflict = async e => {
++    const copies = globalThis.puter.nextcloud.capabilities?.saveCopy !== false;
++    const choice = await new Promise(resolve => {
++      const pick = value => () => { resolve(value); modal.close(); };
++      const modal = openModal({ title: 'Changed somewhere else', onClose: () => resolve(null), content: el('div', {},
++        el('p.modal-text', {}, `${String(e.message || '').replace(/\.?$/, '.')} Keep your changes in a copy, or overwrite the other version with them.`),
++        el('div.row.row-end', { style: { flexWrap: 'wrap' } },
++          el('button.btn.btn-ghost', { type: 'button', onclick: () => modal.close() }, 'Cancel'),
++          el('button.btn.btn-danger', { type: 'button', onclick: pick('overwrite') }, 'Overwrite'),
++          el('button.btn.btn-primary', { type: 'button', onclick: pick('copy') }, copies ? 'Save a Copy…' : 'Download a Copy'))) });
++    });
++    if (destroyed || !choice) return;
++    if (choice === 'copy') return copies ? backstage.open('save') : download();
++    try {
++      await globalThis.puter.nextcloud.overwrite(doc.path);
++      await doc.save();
++    } catch (err) { error(err); }
+   };
+   // A copy of the document as it stands goes to the templates folder; the document itself is unchanged.
+   const saveTemplate = async () => {

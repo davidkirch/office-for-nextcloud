@@ -1,16 +1,263 @@
-diff -ru a/src/documents/src/lib/doc.js b/src/documents/src/lib/doc.js
---- a/src/documents/src/lib/doc.js	2026-11-24 11:59:52
-+++ b/src/documents/src/lib/doc.js	2026-11-24 11:59:52
-@@ -248,7 +248,11 @@
-     if (this.writes === !!on) return;
-     // Taking over from the room's tab that wrote the file: its writes reached this copy through the room, so its
-     // time stamp on the file is no change from another window.
--    if (on && takeOver && this.writes === false) this._remoteModified = null;
-+    if (on && takeOver && this.writes === false) {
-+      this._remoteModified = null;
-+      // Nextcloud: the shim refuses writes over a version this page has not seen; this one it has, through the room.
-+      if (this.path) globalThis.puter?.nextcloud?.takeOver?.(this.path);
+diff --git a/src/documents/package.json b/src/documents/package.json
+--- a/src/documents/package.json
++++ b/src/documents/package.json
+@@ -26,6 +26,7 @@
+     "character-entities": "2.0.2",
+     "fflate": "0.8.3",
+     "hast-util-to-html": "9.0.5",
++    "lib0": "0.2.119",
+     "lucide": "^1.34.0",
+     "mdast-util-from-markdown": "2.0.3",
+     "mdast-util-gfm": "3.1.0",
+diff --git a/src/documents/package-lock.json b/src/documents/package-lock.json
+--- a/src/documents/package-lock.json
++++ b/src/documents/package-lock.json
+@@ -13,6 +13,7 @@
+         "character-entities": "2.0.2",
+         "fflate": "0.8.3",
+         "hast-util-to-html": "9.0.5",
++        "lib0": "0.2.119",
+         "lucide": "^1.34.0",
+         "mdast-util-from-markdown": "2.0.3",
+         "mdast-util-gfm": "3.1.0",
+diff --git a/src/documents/src/collab/binding.js b/src/documents/src/collab/binding.js
+--- a/src/documents/src/collab/binding.js
++++ b/src/documents/src/collab/binding.js
+@@ -321,6 +321,8 @@
+     this.bodyCache.body = null;
+     if (transaction.origin === this.repairOrigin) return;
+     if (!transaction.changed.size && !transaction.deleteSet.clients.size) return;
++    // Save metadata does not change the model or make the document dirty.
++    if (transaction.changed.size === 1 && transaction.changed.has(this.ydoc.getMap('nextcloud'))) return;
+     const own = transaction.origin === this.undoManager;
+     this.apply(own ? this.undoSelection : this.remoteSelection, { own, transaction });
+   }
+@@ -448,7 +450,7 @@
+     } catch (error) { this.onError(error); }
+     finally { this.applying = false; }
+     this.refreshHistory();
+-    this.onApplied();
++    this.onApplied(transaction);
+   }
+ 
+   /**
+diff --git a/src/documents/src/collab/live.js b/src/documents/src/collab/live.js
+--- a/src/documents/src/collab/live.js
++++ b/src/documents/src/collab/live.js
+@@ -12,6 +12,7 @@
+  * them.
+  */
+ import * as Y from 'yjs';
++import { digest } from 'lib0/hash/sha256';
+ import { clipText } from '../core/text.js';
+ import { CollabBinding, editorState } from './binding.js';
+ import { CollabClient } from './client.js';
+@@ -25,6 +26,34 @@
+ 
+ /** The SDK, when there is one (the mock SDK in development). */
+ const sdk = () => (typeof puter !== 'undefined' ? puter : null);
++
++const SAVED = 'nextcloud';
++
++function fileVersion(tag) { return typeof tag === 'string' ? tag.replace(/^W\//, '').replaceAll('"', '') : null; }
++
++export function roomMatchesFile(client, path) {
++  const disk = fileVersion(sdk()?.nextcloud?.etag?.(path));
++  return !!disk && disk === fileVersion(client.ydoc.getMap(SAVED).get('etag'));
++}
++
++/** Fingerprint the room content, independent of presence, locks, and save metadata. */
++function roomRevision(ydoc) {
++  const meta = ydoc.getMap('meta');
++  const entries = name => {
++    const map = ydoc.getMap(name);
++    return [...map.keys()].sort().map(key => [key, map.get(key)]);
++  };
++  const state = JSON.stringify([
++    meta.get('mode') === 'single' ? meta.get('snapshot') : ydoc.getText('body').toDelta(),
++    entries('parts'),
++    entries('comments'),
++    // Shared assets are immutable under their ids.
++    [...ydoc.getMap('assets').keys()].sort(),
++  ], (_, value) => value && Object.getPrototypeOf(value) === Object.prototype
++    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
++    : value);
++  return encode(digest(new TextEncoder().encode(state)));
++}
+ 
+ export { rememberedRoom };
+ 
+@@ -58,9 +87,16 @@
+     this.commentGuard = commentGuard;
+     this.engine = engine; this.doc = doc; this.client = client; this.link = link; this.user = user;
+     this.onError = onError;
++    this.nextcloud = !link.local && !!doc.path && sdk()?.nextcloud;
+     this.bind = () => {
+       this.binding = new CollabBinding({ engine, ydoc: client.ydoc, session: { id: client.session, name: user.name }, baseAssets,
+-        onApplied: () => { if (this.saves) doc.changed(); this.paintPresence(); onApplied(); }, onError });
++        onApplied: transaction => {
++          if (this.saves) {
++            if (this.nextcloud && transaction?.changed.has(client.ydoc.getMap(SAVED))) this.checkRoomDirty();
++            else doc.changed();
++          }
++          this.paintPresence(); onApplied();
++        }, onError });
+       client.attach(this.binding);
+       for (const name of ['mode', 'single', 'conflict', 'refused-undo']) this.binding.addEventListener(name, e => this.dispatchEvent(new CustomEvent(name, { detail: e.detail })));
+     };
+@@ -91,6 +127,10 @@
+   listen() {
+     const { client, engine } = this;
+     this.binding.apply();
++    if (this.nextcloud) {
++      this.doc.prepareSharedSave = () => this.prepareSave();
++      this.observeSaved();
 +    }
-     this.writes = !!on;
-     if (!this.writes) { clearTimeout(this._timer); this._timer = null; this.savedVersion = this.version; this.status = 'saved'; this.error = null; }
-     // Who saves is part of what the status says ("Shared · saved by the owner"): it is told again either way.
+     this.applyRole();
+     client.addEventListener('presence', () => { this.elect(); this.paintPresence(); this.dispatchEvent(new Event('people')); });
+     client.addEventListener('status', () => this.dispatchEvent(new Event('status')));
+@@ -102,6 +142,7 @@
+       if (this.ended) return;
+       this.binding.destroy();
+       this.bind();
++      if (this.nextcloud) this.observeSaved();
+       this.binding.apply();
+       this.applyRole();
+       this.dispatchEvent(new Event('mode'));
+@@ -126,6 +167,39 @@
+     globalThis.addEventListener?.('pageshow', this.onPageShow);
+   }
+ 
++  observeSaved() {
++    const saved = this.client.ydoc.getMap(SAVED);
++    this.unobserveSaved?.();
++    const adopt = event => { if (this.saves && event.keysChanged.has('etag')) this.adoptEtag(); };
++    saved.observe(adopt);
++    this.unobserveSaved = () => saved.unobserve(adopt);
++  }
++
++  adoptEtag() {
++    const tag = this.client.ydoc.getMap(SAVED).get('etag');
++    if (tag) this.nextcloud.adoptEtag(this.doc.path, tag);
++  }
++
++  checkRoomDirty() {
++    if (this.doc.dirty || !this.saves) return;
++    const ydoc = this.client.ydoc, checkpoint = ydoc.getMap(SAVED).get('revision');
++    if (checkpoint && roomRevision(ydoc) !== checkpoint) this.doc.changed();
++  }
++
++  /** Capture the ETag and room state before starting the asynchronous DOCX export. */
++  prepareSave() {
++    if (this.binding.pending) this.binding.flush();
++    const ydoc = this.client.ydoc, etag = this.nextcloud.etag(this.doc.path), revision = roomRevision(ydoc);
++    return { etag, written: tag => {
++      if (!tag || ydoc !== this.client.ydoc) return;
++      ydoc.transact(() => {
++        const saved = ydoc.getMap(SAVED);
++        saved.set('etag', tag);
++        saved.set('revision', revision);
++      }, this.binding);
++    } };
++  }
++
+   /**
+    * Viewers see the document read-only; commenters run the Review tab's protection guard in
+    * comments mode (given as `commentGuard`), which refuses every change but comments.
+@@ -145,7 +219,14 @@
+     if (this.saves !== saves) {
+       this.saves = saves;
+       // Local sharing has no file: each tab keeps its own download, as before sharing.
+-      if (!this.local) { this.doc.setSaving?.(saves, { takeOver: true }); if (saves) this.doc.changed?.(); }
++      if (!this.local) {
++        if (saves && this.nextcloud) this.adoptEtag();
++        this.doc.setSaving?.(saves, { takeOver: true });
++        if (saves) {
++          if (this.nextcloud) this.checkRoomDirty();
++          else this.doc.changed?.();
++        }
++      }
+       this.dispatchEvent(new Event('saver'));
+     }
+   }
+@@ -254,6 +335,8 @@
+     globalThis.removeEventListener?.('pagehide', this.onPageHide);
+     globalThis.removeEventListener?.('pageshow', this.onPageShow);
+     this.restoreHooks?.();
++    this.unobserveSaved?.();
++    if (this.nextcloud) delete this.doc.prepareSharedSave;
+     const at = this.engine.overlays?.indexOf(this.overlay) ?? -1;
+     if (at >= 0) this.engine.overlays.splice(at, 1);
+     this.engine.setRangeTints?.([], 'collab');
+@@ -291,6 +374,12 @@
+     const meta = ydoc.getMap('meta');
+     meta.set('mode', 'single'); meta.set('lock', { session: placeholder.session, name: user.name, at: Date.now() }); meta.set('snapshot', JSON.stringify(state));
+   });
++  const nextcloud = !local && sdk()?.nextcloud;
++  if (nextcloud) {
++    const saved = ydoc.getMap(SAVED);
++    saved.set('etag', nextcloud.etag(doc.path));
++    saved.set('revision', roomRevision(ydoc));
++  }
+   const initial = Y.encodeStateAsUpdate(ydoc);
+   if (local) transport = new BroadcastRoom(room, { role: 'owner', initial, base: baseBytes, name });
+   else {
+diff --git a/src/documents/src/collab/transports.js b/src/documents/src/collab/transports.js
+--- a/src/documents/src/collab/transports.js
++++ b/src/documents/src/collab/transports.js
+@@ -196,6 +196,10 @@
+     const state = decode(synced.update);
+     Y.applyUpdate(this.doc, state);
+     this.role = joined.role;
++    if (synced.roster) {
++      const skew = Number.isFinite(synced.serverTime) ? Date.now() - synced.serverTime : 0;
++      handlers.presence(synced.roster.map(p => Number.isFinite(p.at) ? { ...p, at: p.at + skew } : p));
++    }
+     this.prepareFarewell();
+     this.schedule(300);
+     return { ...joined, state, role: joined.role };
+diff --git a/src/documents/src/lib/doc.js b/src/documents/src/lib/doc.js
+--- a/src/documents/src/lib/doc.js
++++ b/src/documents/src/lib/doc.js
+@@ -385,7 +385,10 @@
+       }
+       // The check for another window's hand on the file runs while the export does.
+       const current = target === this.path;
+-      const [blob, conflict] = await Promise.all([this.exporter(), current ? this._conflictWith(target) : null]);
++      const sharedPath = target;
++      const shared = current && this.prepareSharedSave?.();
++      if (shared && !shared.etag) throw Object.assign(new Error('The current version of this file could not be verified.'), { conflict: true });
++      const [blob, conflict] = await Promise.all([this.exporter(), current && !shared ? this._conflictWith(target) : null]);
+       if (conflict) throw conflict;
+       // The file was renamed or moved elsewhere meanwhile, and the check followed it: the write goes where it is now.
+       if (current) target = this.path;
+@@ -401,8 +404,13 @@
+       }
+       else {
+         // Until the drive answers, this write may or may not have landed (an answer lost with the connection).
++        if (shared && (this.writes === false || this._closed || target !== sharedPath)) {
++          this._setStatus(this.dirty ? 'unsaved' : 'saved');
++          return !this.dirty;
++        }
+         this._unconfirmed = { path: target, blob };
+-        const written = await P.writeFile(target, blob);
++        const written = await P.writeFile(target, blob, shared ? { expectedEtag: shared.etag } : undefined);
++        if (shared) shared.written(written?.writeEtag);
+         this._remoteModified = written?.modified ?? null;
+         this._fileUid = written?.uid || written?.id || this._fileUid;
+         this._unconfirmed = null;
+diff --git a/src/documents/src/lib/puter.js b/src/documents/src/lib/puter.js
+--- a/src/documents/src/lib/puter.js
++++ b/src/documents/src/lib/puter.js
+@@ -206,9 +206,9 @@
+ }
+ 
+ /** Write a Blob to a path, creating the folder when needed. Returns the FSItem. */
+-export async function writeFile(path, blob, { dedupe = false, overwrite = !dedupe } = {}) {
++export async function writeFile(path, blob, { dedupe = false, overwrite = !dedupe, expectedEtag } = {}) {
+   // The write creates the folder itself; a mkdir round trip before every autosave would only double the requests.
+-  return sdk().fs.write(path, blob, { overwrite, dedupeName: dedupe, createMissingParents: true });
++  return sdk().fs.write(path, blob, { overwrite, dedupeName: dedupe, createMissingParents: true, ...(expectedEtag ? { expectedEtag } : {}) });
+ }
+ 
+ /** Create a fresh file atomically and retain its actual name if another writer wins a collision. */

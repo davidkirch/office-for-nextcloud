@@ -1,0 +1,81 @@
+diff --git a/src/documents/src/main.js b/src/documents/src/main.js
+index 994a1d3..b755b18 100644
+--- a/src/documents/src/main.js
++++ b/src/documents/src/main.js
+@@ -285,6 +285,11 @@ const nav = {
+ 
+ };
+ 
++/** Nextcloud: the page around the editor (its address, Back to Files, Files' sidebar) follows the document's file. */
++function showFile(path) {
++  globalThis.puter?.nextcloud?.setDocument?.(path)?.catch?.(e => console.warn('[documents] the page could not follow the document', e));
++}
++
+ function openEditor(doc) {
+   const view = editorView({ doc, ...nav });
+   mount('editor', view);
+@@ -300,12 +305,13 @@ function openEditor(doc) {
+   doc.addEventListener('path', () => {
+     const was = shownPath;
+     shownPath = doc.path;
++    if (doc.path) showFile(doc.path);
+     if (doc.path && current?.view === view && !routing && showsDocument(location.hash, was)) {
+       history.replaceState(null, '', `#/edit/${encodeURIComponent(doc.path)}`);
+       shown = location.hash;
+     }
+   });
+-  if (doc.path) history.replaceState(null, '', `#/edit/${encodeURIComponent(doc.path)}`);
++  if (doc.path) { history.replaceState(null, '', `#/edit/${encodeURIComponent(doc.path)}`); showFile(doc.path); }
+   else if (doc.importInfo) history.replaceState(null, '', '#/new');
+   shown = location.hash;
+ }
+@@ -441,6 +447,8 @@ async function start() {
+     const first = items.find((it) => it?.path);
+     if (!first) return;
+     P.noteFileSize(first.path, first.size);
++    // Nextcloud: reloading keeps the document the address shows (one opened or saved as since), not the one launched.
++    if (globalThis.puter?.nextcloud && parseHash().route === 'edit') return;
+     if (booted) nav.openPath(first.path);
+     else launchedPath = first.path;
+   });
+diff --git a/src/documents/src/ui/canvas-chrome.js b/src/documents/src/ui/canvas-chrome.js
+index c915089..9d06c70 100644
+--- a/src/documents/src/ui/canvas-chrome.js
++++ b/src/documents/src/ui/canvas-chrome.js
+@@ -465,7 +465,7 @@ export function createCanvasChrome({ title, status, account, local, controls: c,
+     separator, { label: 'Page Setup…', icon: 'pageSetup', disabled: c.pageSetup.disabled, onSelect: () => c.pageSetup.click() },
+     { label: 'Document Fonts…', icon: 'documentFonts', disabled: !a.hasDocument?.(), onSelect: a.loadFontFiles },
+     separator, { label: 'Keyboard Shortcuts', icon: 'keyboard', shortcut: `${MOD_KEY}+/`, onSelect: openShortcuts },
+-    { label: 'All Documents', icon: 'back', onSelect: a.goHome },
++    { label: 'All Documents', icon: 'back', onSelect: () => (globalThis.puter?.nextcloud?.close ?? a.goHome)?.() }, // Nextcloud: back to Files
+   ];
+   const fileCommand = (control, overrides) => ({ label: control.getAttribute('aria-label') || control.textContent, disabled: control.disabled, onSelect: () => control.click(), ...overrides });
+   const fileButton = el('button.ribbon-file', { type: 'button', 'aria-haspopup': w.openBackstage ? 'dialog' : 'menu', 'aria-expanded': 'false', onclick: e => {
+diff --git a/src/documents/src/views/classic-menus.js b/src/documents/src/views/classic-menus.js
+index 92b74fd..0e5377d 100644
+--- a/src/documents/src/views/classic-menus.js
++++ b/src/documents/src/views/classic-menus.js
+@@ -313,7 +313,7 @@ export function classicMenus(ctx) {
+     opt(w.toggleReviewingPane, 'Reviewing Pane', { icon: 'reviewingPane', checked: !!w.reviewingPaneShown?.() }),
+     ctx.toggleFormattingPane && { label: 'Formatting Pane', icon: 'formattingPane', checked: !!ctx.formattingPaneShown?.(), onSelect: () => ctx.toggleFormattingPane() },
+     sep,
+-    { label: 'All Documents', icon: 'home', onSelect: () => a.goHome?.() },
++    { label: 'All Documents', icon: 'home', onSelect: () => (globalThis.puter?.nextcloud?.close ?? a.goHome)?.() }, // Nextcloud: back to Files
+   ]);
+ 
+   const help = () => withExt('help', [
+diff --git a/src/documents/src/views/title-bar.js b/src/documents/src/views/title-bar.js
+index cf88368..9698f2f 100644
+--- a/src/documents/src/views/title-bar.js
++++ b/src/documents/src/views/title-bar.js
+@@ -29,7 +29,9 @@ function writeList(key, list) { try { localStore()?.setItem(key, JSON.stringify(
+ export function createTitleBar({ w, c, a, local, title, status, account, menus, focusEditor, entries, openShortcuts, keymapShortcut = () => null }) {
+   /* ---- Quick access ---- */
+   small(c.undo, { icon: 'undo' }); small(c.redo, { icon: 'redo' });
+-  const homeButton = command('All Documents', 'home', () => a.goHome?.());
++  // Nextcloud: back to Files, through the editor's close flow (puter.nextcloud.close saves first, and asks when it cannot).
++  const homeButton = command('All Documents', 'home', () => (globalThis.puter?.nextcloud?.close ?? a.goHome)?.());
++  homeButton.dataset.nextcloudBack = '';
+   const saveQuick = command(local ? 'Download .docx' : 'Save', 'save', () => (local ? c.exportButton : c.saveButton).click(), { shortcut: local ? null : `${MOD_KEY}+S` });
+   const printQuick = command('Print', 'print', () => c.printButton.click(), { shortcut: `${MOD_KEY}+P` });
+   // Undo's arrow lists what can be undone; choosing an entry undoes it and everything after it.

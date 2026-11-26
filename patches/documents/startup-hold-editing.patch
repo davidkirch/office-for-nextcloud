@@ -1,0 +1,51 @@
+diff -ru a/src/documents/src/views/collab.js b/src/documents/src/views/collab.js
+--- a/src/documents/src/views/collab.js	2026-11-26 15:31:56
++++ b/src/documents/src/views/collab.js	2026-11-26 15:32:07
+@@ -58,6 +58,14 @@
+   const nextcloud = globalThis.puter?.nextcloud;
+   const autoConnect = !local && doc.isDocxPath && !doc.collab && nextcloud?.collab && nextcloud.capabilities?.collab !== false;
+   let connecting = !!autoConnect;
++  // Nextcloud: the editor holds still from the moment it exists until the room is joined (attachNextcloud), not only
++  // from attach(): keys typed in between went into content the room's state then replaced.
++  let earlyRelease = null;
++  function holdForConnecting(engine) {
++    if (!connecting || earlyRelease || !engine) return;
++    earlyRelease = holdEditing(engine);
++    setBanner('Connecting to the shared document…');
++  }
+   const remembered = !local && doc.path && !doc.collab && (!nextcloud || autoConnect) ? rememberedRoom(doc.path) : null;
+   if (autoConnect) remembered.catch(() => {});
+ 
+@@ -177,8 +185,9 @@
+ 
+   /** Keep the loaded file intact until the room is ready to apply. */
+   async function attachNextcloud() {
+-    if (readOnly()) { connecting = false; onChange(); return; }
+-    const release = holdEditing(editor());
++    if (readOnly()) { earlyRelease?.(); earlyRelease = null; connecting = false; setBanner(''); onChange(); return; }
++    const release = earlyRelease ?? holdEditing(editor());
++    earlyRelease = null;
+     const path = doc.path;
+     setBanner('Connecting to the shared document…');
+     let expired = false, created = false, timer;
+@@ -346,7 +355,7 @@
+   const undelivered = () => !!live && doc.writes === false && live.pending > 0;
+ 
+   return {
+-    avatars, banner, attach, share, ensureShared, extendTab, extendMenu, shareItems,
++    avatars, banner, attach, holdForConnecting, share, ensureShared, extendTab, extendMenu, shareItems,
+     get live() { return live; },
+     get connecting() { return connecting; },
+     get undelivered() { return undelivered(); },
+diff -ru a/src/documents/src/views/editor.js b/src/documents/src/views/editor.js
+--- a/src/documents/src/views/editor.js	2026-11-26 15:31:56
++++ b/src/documents/src/views/editor.js	2026-11-26 15:32:07
+@@ -2141,6 +2141,8 @@
+     await loadCanvasFonts();
+     if (destroyed) { releasePictures(); return; }
+     engine = createEngine(CanvasEditor, images, opened.measure);
++    // Nextcloud: read-only until the shared document is connected (collab.js), from the first moment it can take keys.
++    collab.holdForConnecting?.(engine);
+     // Documents keep to a number of pages. An imported file past it is described as a file too long to
+     // open, not as a limit of the "preview" it never reached.
+     const importing = action => {
