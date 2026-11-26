@@ -14,9 +14,11 @@ use OCP\AppFramework\Http\ContentSecurityPolicy;
 use OCP\AppFramework\Http\Template\PublicTemplateResponse;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\AppFramework\PublicShareController;
+use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\NotFoundException;
+use OCP\IDBConnection;
 use OCP\IRequest;
 use OCP\ISession;
 use OCP\Share\Exceptions\ShareNotFound;
@@ -37,6 +39,7 @@ class PublicEditorController extends PublicShareController {
 		ISession $session,
 		private IManager $shareManager,
 		private IAppManager $appManager,
+		private IDBConnection $db,
 	) {
 		parent::__construct(Application::APP_ID, $request, $session);
 	}
@@ -76,12 +79,16 @@ class PublicEditorController extends PublicShareController {
 		if ($editor === null) {
 			return new TemplateResponse('core', '404', [], TemplateResponse::RENDER_AS_GUEST, Http::STATUS_NOT_FOUND);
 		}
-		$query = http_build_query($root instanceof Folder
-			? ['share' => $token, 'path' => '/' . ltrim($path, '/')]
-			: ['share' => $token, 'path' => '/' . $file->getName(), 'file' => '1'], '', '&', PHP_QUERY_RFC3986);
+		$params = $root instanceof Folder
+			? ['share' => $token, 'path' => $root->getRelativePath($file->getPath())]
+			: ['share' => $token, 'path' => '/' . $file->getName(), 'file' => '1'];
+		if ($this->hasActiveRoom($file->getId())) {
+			$params['ro'] = '1';
+		}
+		$query = http_build_query($params, '', '&', PHP_QUERY_RFC3986);
 
 		$response = new PublicTemplateResponse(Application::APP_ID, 'editor', [
-			'src' => $this->appManager->getAppWebPath(Application::APP_ID) . "/editors/$editor/index.html?$query",
+			'src' => $this->appManager->getAppWebPath(Application::APP_ID) . "/editors/$editor/index.html?$query" . EditorController::v($this->appManager),
 			'title' => $file->getName(),
 		]);
 		$response->setHeaderTitle($file->getName());
@@ -89,5 +96,21 @@ class PublicEditorController extends PublicShareController {
 		$csp->addAllowedFrameDomain("'self'");
 		$response->setContentSecurityPolicy($csp);
 		return $response;
+	}
+
+	/** Guests edit outside the room, so an active roster makes this launch read-only. */
+	private function hasActiveRoom(int $fileId): bool {
+		$qb = $this->db->getQueryBuilder();
+		$now = (int)(microtime(true) * 1000);
+		$result = $qb->select('r.room')->from('puteroffice_rooms', 'r')
+			->innerJoin('r', 'puteroffice_presence', 'p', $qb->expr()->eq('r.room', 'p.room'))
+			->where($qb->expr()->eq('r.file_id', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->isNull('r.closed'))
+			->andWhere($qb->expr()->gt('p.expires', $qb->createNamedParameter($now, IQueryBuilder::PARAM_INT)))
+			->setMaxResults(1)
+			->executeQuery();
+		$active = $result->fetchOne() !== false;
+		$result->closeCursor();
+		return $active;
 	}
 }

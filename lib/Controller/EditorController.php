@@ -47,18 +47,25 @@ class EditorController extends Controller {
 		if ($editor === null) {
 			return new TemplateResponse('core', '404', [], TemplateResponse::RENDER_AS_GUEST, Http::STATUS_NOT_FOUND);
 		}
-		$path = $userFolder->getRelativePath($node->getPath());
+		// The shim expects a home-relative launch path, even if the first folder is named after the user.
+		$homePath = $userFolder->getRelativePath($node->getPath());
 
 		$this->eventDispatcher->dispatchTyped(new LoadSidebar());
 		Util::addScript(Application::APP_ID, 'puteroffice-host');
 
 		$response = new TemplateResponse(Application::APP_ID, 'editor', [
-			'src' => $this->appManager->getAppWebPath(Application::APP_ID) . "/editors/$editor/index.html?path=" . rawurlencode($path),
+			'src' => $this->appManager->getAppWebPath(Application::APP_ID) . "/editors/$editor/index.html?path=" . rawurlencode($homePath) . self::v($this->appManager),
 			'title' => $node->getName(),
 		]);
 		$csp = new ContentSecurityPolicy();
 		$csp->addAllowedFrameDomain("'self'");
 		$response->setContentSecurityPolicy($csp);
 		return $response;
+	}
+
+	/** The app version on the editor's URL: a new release is a new cache entry for its index.html, also on nginx
+	 * (where editors/.htaccess's no-cache does not apply). */
+	public static function v(IAppManager $appManager): string {
+		return '&v=' . rawurlencode($appManager->getAppVersion(Application::APP_ID));
 	}
 }

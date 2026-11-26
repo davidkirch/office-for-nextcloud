@@ -29,8 +29,9 @@ use OCP\IUserSession;
  * roles are Nextcloud's sharing, so the worker's invite/role ops are refused.
  *
  * Unlike the worker, the room does not run Yjs: it keeps updates as an opaque numbered log, and the
- * client merges what it receives. ponytail: no compaction — a room lives only while people are in it,
- * so its log is one session's edits; checkpoint like service.js (every 100 updates) if sessions get long.
+ * client merges what it receives. ponytail: no compaction — a room lives only while people are in it
+ * (BackgroundJob\CleanupRooms removes the ones left behind), so its log is one session's edits; checkpoint like
+ * service.js (every 100 updates, done by a client: the server cannot merge Yjs) if sessions get long.
  */
 class CollabController extends Controller {
 	private const PRESENCE_TTL = 30_000;   // ms, as protocol.js
@@ -175,31 +176,32 @@ class CollabController extends Controller {
 		if (!is_string($initial) || strlen($initial) > self::MAX_UPDATE || !preg_match('#^[A-Za-z0-9+/]*={0,2}$#', $initial)) {
 			throw new CollabFailure('Invalid initial document.', 400);
 		}
-		// ponytail: of two people opening a file in the same instant, the later one is refused here (and told to
-		// reopen); a per-file lock if that is ever seen in practice.
-		if ($this->openRoom($file->getId(), $now) !== null) {
-			throw new CollabFailure('Someone has just started editing this file. Open it again to join them.', 409);
-		}
-		// Rooms of this file nobody is in any more are done: their changes were saved to the file.
-		$qb = $this->db->getQueryBuilder();
-		$old = $qb->select('room')->from('puteroffice_rooms')
-			->where($qb->expr()->eq('file_id', $qb->createNamedParameter($file->getId(), IQueryBuilder::PARAM_INT)))
-			->executeQuery()->fetchAll(\PDO::FETCH_COLUMN);
-		foreach (['puteroffice_updates', 'puteroffice_presence', 'puteroffice_rooms'] as $table) {
-			if ($old) {
-				$qb = $this->db->getQueryBuilder();
-				$qb->delete($table)->where($qb->expr()->in('room', $qb->createNamedParameter($old, IQueryBuilder::PARAM_STR_ARRAY)))->executeStatement();
+		// One room per file (unique file_id): clear this file's room if it is over, then start ours. Of two people
+		// opening the file at once, one insert wins; the other is told the winner's room and joins it.
+		self::sweep($this->db, $now, self::START_GRACE, $file->getId());
+		// The room appears together with its first update, so whoever joins it at once never finds it empty.
+		$this->db->beginTransaction();
+		try {
+			$qb = $this->db->getQueryBuilder();
+			$qb->insert('puteroffice_rooms')->values([
+				'room' => $qb->createNamedParameter($room),
+				'file_id' => $qb->createNamedParameter($file->getId(), IQueryBuilder::PARAM_INT),
+				'owner' => $qb->createNamedParameter($uid),
+				'name' => $qb->createNamedParameter(mb_substr((string)$this->request->getParam('name', ''), 0, 200)),
+				'created' => $qb->createNamedParameter($now, IQueryBuilder::PARAM_INT),
+			])->executeStatement();
+			$this->append($room, $uid, $initial);
+			$this->db->commit();
+		} catch (DBException $e) {
+			$this->db->rollBack();
+			if ($e->getReason() !== DBException::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+				throw $e;
 			}
+			// The file's room is open (or this very room was created by a retried request): join it. room is null
+			// only if that room ended in between; then starting again works.
+			return new JSONResponse(['message' => 'Someone has just started editing this file. Open it again to join them.',
+				'room' => $this->openRoom($file->getId(), $now)], 409);
 		}
-		$qb = $this->db->getQueryBuilder();
-		$qb->insert('puteroffice_rooms')->values([
-			'room' => $qb->createNamedParameter($room),
-			'file_id' => $qb->createNamedParameter($file->getId(), IQueryBuilder::PARAM_INT),
-			'owner' => $qb->createNamedParameter($uid),
-			'name' => $qb->createNamedParameter(mb_substr((string)$this->request->getParam('name', ''), 0, 200)),
-			'created' => $qb->createNamedParameter($now, IQueryBuilder::PARAM_INT),
-		])->executeStatement();
-		$this->append($room, $uid, $initial);
 		return new JSONResponse(['room' => $room]);
 	}
 
@@ -306,6 +308,43 @@ class CollabController extends Controller {
 			->where($qb->expr()->eq('room', $qb->createNamedParameter($room)))
 			->executeQuery()->fetchAll();
 		return array_map(static fn ($r) => ['user' => $r['user']] + json_decode($r['data'], true), $rows);
+	}
+
+	/**
+	 * Delete rooms that are over, with their updates and presence: stopped, or nobody in them (no presence still
+	 * valid) and started more than $grace ms ago. Their changes were saved to the file by the tab that saved.
+	 * $fileId: only that file's room (starting a room); null: all, plus updates and presence left by requests that
+	 * raced a room's deletion (CleanupRooms).
+	 */
+	public static function sweep(IDBConnection $db, int $now, int $grace, ?int $fileId = null): void {
+		$qb = $db->getQueryBuilder();
+		$qb->selectDistinct('r.room')->from('puteroffice_rooms', 'r')
+			->leftJoin('r', 'puteroffice_presence', 'p', $qb->expr()->andX(
+				$qb->expr()->eq('p.room', 'r.room'),
+				$qb->expr()->gte('p.expires', $qb->createNamedParameter($now, IQueryBuilder::PARAM_INT))))
+			->where($qb->expr()->orX(
+				$qb->expr()->isNotNull('r.closed'),
+				$qb->expr()->andX(
+					$qb->expr()->lte('r.created', $qb->createNamedParameter($now - $grace, IQueryBuilder::PARAM_INT)),
+					$qb->expr()->isNull('p.room'))));
+		if ($fileId !== null) {
+			$qb->andWhere($qb->expr()->eq('r.file_id', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)));
+		}
+		$rooms = $qb->executeQuery()->fetchAll(\PDO::FETCH_COLUMN);
+		foreach (array_chunk($rooms, 1000) as $chunk) {
+			foreach (['puteroffice_rooms', 'puteroffice_updates', 'puteroffice_presence'] as $table) {
+				$qb = $db->getQueryBuilder();
+				$qb->delete($table)->where($qb->expr()->in('room', $qb->createNamedParameter($chunk, IQueryBuilder::PARAM_STR_ARRAY)))->executeStatement();
+			}
+		}
+		if ($fileId === null) {
+			foreach (['puteroffice_updates', 'puteroffice_presence'] as $table) {
+				$sub = $db->getQueryBuilder();
+				$sub->select('room')->from('puteroffice_rooms');
+				$qb = $db->getQueryBuilder();
+				$qb->delete($table)->where($qb->expr()->notIn('room', $qb->createFunction($sub->getSQL())))->executeStatement();
+			}
+		}
 	}
 
 	private static function fail(int $status, string $message): JSONResponse {
