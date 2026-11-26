@@ -1,6 +1,6 @@
 # Nextcloud's root .htaccess hands file types outside its whitelist (.dic, .aff, .json, .txt…) to index.php,
 # which 404s them. A RewriteEngine of our own replaces the inherited rules here, so the editors' files are
-# served as-is. (nginx needs nothing: its try_files serves the file first.)
+# served as-is. The recommended Nextcloud nginx config serves these files via try_files.
 RewriteEngine On
 
 # The editors' entry pages carry the shim's version stamp: browsers must check them on every load.

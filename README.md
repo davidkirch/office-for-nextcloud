@@ -19,8 +19,8 @@ Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` s
   written for Puter's separate-window dialogs and treat a click in their own window as "dialog closed".
 - Editor settings (`puter.kv`) are Nextcloud user preferences (`lib/Controller/KvController.php`), so
   they follow the user across browsers.
-- `dev/stamp-shim.sh` versions the shim URL (`?v=<hash>`) in each editor; the editors' `index.html` is
-  served `no-cache`. Nextcloud caches `.js` for 6 months, so an unversioned shim never updates.
+- `dev/stamp-shim.sh` versions the shim URL (`?v=<hash>`) in each editor. Apache serves the editors'
+  `index.html` with `Cache-Control: no-cache`. Nextcloud caches `.js` for 6 months, so an unversioned shim never updates.
 - `editors/<name>/`: the built editor, served statically. Opened as `index.html?path=/Folder/file.xlsx`.
 - `dev/build-editors.sh` builds each editor from the everything checkout's committed `HEAD` (copied to
   `.build/`), applies `patches/<name>/*.patch` (the build stops if one no longer applies), and rewords
@@ -39,34 +39,53 @@ Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` s
   processing: `lib/Controller/AiController.php` runs `core:text2text:chatwithtools` synchronously with
   whatever provider the admin configured (e.g. Assistant + OpenAI/LocalAI integration). Without one, the
   editors' AI features stay hidden. Replies come whole, not streamed.
-- Each editor's top-left back button reads "Back to Files": it runs the editor's own close flow (saves
-  pending edits, asks when that fails) and returns to the document's folder in Files.
+- Each editor's back button runs the editor's own close flow (saves pending edits, asks when that fails)
+  and returns to the open document's folder in Files (`puter.nextcloud.close()`, bound by the patches).
 - Live co-editing (Documents): everyone who opens a `.docx` edits it together, with carets, names and
   avatars. The first to open it starts a room from the file (`lib/Controller/CollabController.php`, tables
   from `lib/Migration`); later openers join it. Access is the file's: who can change it edits, who can only
   read it follows. One tab saves for everyone (the editor's own election); when it leaves, another takes
   over. A room lasts while people are in it. The editor's collab client is unchanged: only its transport
   (`overrides/documents/src/collab/api.js`, polling once a second) and room lookup (`room-memory.js`) are
-  Nextcloud's. Guests on public links edit alone.
-- Saves use `If-Match`, so a file changed elsewhere is never silently overwritten.
+  Nextcloud's. The saving tab publishes each save's ETag in the room and the next saver adopts it, so a file
+  changed outside the room gives a conflict, never an overwrite. Two people opening at once land in one room
+  (unique `file_id`); an hourly job (`lib/BackgroundJob/CleanupRooms.php`) removes rooms nobody is in.
+  Guests on public links edit alone, and open read-only while a room is open for the file.
+- Saves use `If-Match` against the version the editor loaded or last saved (stats never move it), so a file
+  changed elsewhere opens the editor's conflict dialog instead of being overwritten.
+- Read-only files and view-only links open in each editor's viewer (`writable` from WebDAV permissions).
 - Version history is Nextcloud's: `overrides/<editor>/src/lib/versions.js` replace the editors' snapshot
   files with Nextcloud's versions (the shim's `puter.nextcloud.versions`). Every save is a version; a named
   version is a Nextcloud version label; the editors' own labels ("Before restore") never replace a name.
 - New files land in the editors' own folders in the user's home: `Spreadsheets/`, `Documents/`, `Presentations/`.
 - `editors/.htaccess` lets Apache serve file types outside Nextcloud's static whitelist (`.dic`, `.json`, …).
-  nginx needs nothing.
+
+## Install
+
+Extract `puteroffice-<version>.tar.gz` into a Nextcloud 35 apps directory such as `custom_apps/`.
+Ensure Nextcloud can read the extracted `puteroffice/` directory, then run `occ app:enable puteroffice`
+as the web server user.
+
+The [recommended Nextcloud nginx config](https://docs.nextcloud.com/server/latest/admin_manual/installation/nginx.html)
+serves existing files in `custom_apps/puteroffice/editors/` directly. Its font location handles `.woff2`,
+and its general `try_files` location handles `.html`, `.dic`, `.aff`, `.json`, `.txt` and `.ttf`.
+Keep the config's MIME types enabled, including its explicit mapping for `.mjs`. The stock nginx MIME
+table can serve `.dic`, `.aff` and `.ttf` as `application/octet-stream`. For a dedicated font type,
+add `font/ttf ttf;` to the existing `types` block.
 
 ## Known issues
 
 - Documents' File › Close and Spreadsheet's/Presentation's home screens are still reachable and show the
   editors' own file lists; "Back to Files" is the way out to Nextcloud.
-- Translated UIs (e.g. Chinese) keep their own back-button label, so there it opens the editor's home.
 - Version history from before 0.5.0 left snapshot files in hidden `Spreadsheets/.versions/` and
   `Documents/.versions*/` folders; they are no longer read or written and can be deleted.
 - Documents opens files it can't round-trip exactly as read-only (its own safety check).
 - Live co-editing is Documents only so far; Spreadsheet has its own (operation-based) room protocol still
   to port. Someone who leaves by closing the tab, without a goodbye, stays in others' avatars for up to 30 s,
   and saving waits for them to drop out. A room's update log is not compacted (rooms last one session).
+- Documents shows "Connecting to the shared document…" for a moment after opening (at most 4 s) and ignores
+  keys typed then; typing that starts before it clears loses its first characters.
+- Disabling the app drops the co-editing tables (Nextcloud 35 runs uninstall steps on disable); open rooms end.
 
 ## Develop
 
@@ -77,6 +96,19 @@ npm run build              # Files integration bundle
 npm run check              # shim self-check, no server needed
 DOCKER_CONFIG=$PWD/.docker npm run deploy   # copy into the local AIO container + enable
 ```
+
+Run `npm run package` to build the app and write `dist/puteroffice-<version>.tar.gz`.
+Packaging requires `xmllint` and uses the same `EVERYTHING` checkout as `build:editors`.
+Use `npm run package -- --skip-editors` or `SKIP_EDITORS=1 npm run package` to reuse all three
+editor builds when they share an upstream revision.
+
+## License
+
+Puter Office is licensed under AGPL-3.0-only. The editors come from [HeyPuter/everything](https://github.com/HeyPuter/everything).
+Spreadsheet and Presentation declare AGPL-3.0-only upstream. Documents has no package license field
+and the upstream repository's root license is MIT. The upstream sources at each built editor's
+`.source-commit`, together with this repository's `patches/`, `overrides/` and build scripts,
+are the corresponding source for the bundled editors.
 
 ## Local Nextcloud (AIO on Kiri)
 

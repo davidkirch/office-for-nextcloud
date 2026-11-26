@@ -3,5 +3,7 @@ node_modules/
 editors/*
 !editors/.htaccess
 .build/
+.build-*/
+dist/
 js/puteroffice-*.mjs
 js/chunks/

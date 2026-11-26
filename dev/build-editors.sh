@@ -7,7 +7,7 @@
 set -eu
 EVERYTHING="${EVERYTHING:-$HOME/Documents/tech/everything}"
 APP="$(cd "$(dirname "$0")/.." && pwd)"
-BUILD="$APP/.build"
+BUILD="${BUILD:-$APP/.build}"  # separate BUILD dirs let editors build in parallel
 [ $# -gt 0 ] || set -- spreadsheet documents presentation
 
 for e in "$@"; do

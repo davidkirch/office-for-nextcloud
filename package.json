@@ -2,10 +2,11 @@
   "name": "puteroffice",
   "private": true,
   "type": "module",
-  "license": "AGPL-3.0-or-later",
+  "license": "AGPL-3.0-only",
   "scripts": {
     "build": "vite build",
     "build:editors": "sh dev/build-editors.sh",
+    "package": "sh dev/package.sh",
     "deploy": "sh dev/deploy.sh",
     "check": "node dev/check-shim.mjs"
   },
