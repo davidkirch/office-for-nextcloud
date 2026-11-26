@@ -1,7 +1,48 @@
-diff -ru a/src/presentation/src/main.js b/src/presentation/src/main.js
---- a/src/presentation/src/main.js	2026-11-24 03:24:10
-+++ b/src/presentation/src/main.js	2026-11-24 10:57:48
-@@ -7838,6 +7838,7 @@
+diff --git a/src/presentation/src/draw-tab.js b/src/presentation/src/draw-tab.js
+index 2fb8fc2..d0087ae 100644
+--- a/src/presentation/src/draw-tab.js
++++ b/src/presentation/src/draw-tab.js
+@@ -903,6 +903,8 @@ export function createDrawTools({
+     ];
+   }
+   function tab() {
++    // Nextcloud: ink-to-shape is local, but text and math require a provider.
++    const canReadInk = !!chat();
+     const hasInk = () => {
+       try {
+         return inkShapes(P, currentSlide()).length > 0;
+@@ -984,7 +986,7 @@ export function createDrawTools({
+           label: "Convert",
+           icon: "inkToShape",
+           items: [
+-            {
++            canReadInk && {
+               type: "large",
+               id: "draw-ink-to-text",
+               label: "Ink to\nText",
+@@ -1022,7 +1024,7 @@ export function createDrawTools({
+                 },
+               ],
+             },
+-            {
++            canReadInk && {
+               type: "large",
+               id: "draw-ink-to-math",
+               label: "Ink to\nMath",
+@@ -1033,7 +1035,7 @@ export function createDrawTools({
+               enabled: () => !busy && hasInk(),
+               run: () => inkToWords("math").catch(report),
+             },
+-          ],
++          ].filter(Boolean),
+         },
+         {
+           id: "drawing-replay",
+diff --git a/src/presentation/src/main.js b/src/presentation/src/main.js
+index 5b639d2..9965a6d 100644
+--- a/src/presentation/src/main.js
++++ b/src/presentation/src/main.js
+@@ -7838,6 +7838,7 @@ window.addEventListener("resize", updatePanelToggles);
   * step each, and keep the user on the slide and selection they had.
   */
  function assistantToggle() {
@@ -9,7 +50,7 @@ diff -ru a/src/presentation/src/main.js b/src/presentation/src/main.js
    return button("Ask AI", "Sparkles", () => toggleAssistant(), "ai-toggle", {
      "aria-controls": "ai-panel",
      "aria-expanded": "false",
-@@ -8001,6 +8002,10 @@
+@@ -8001,6 +8002,10 @@ function assistantEnv() {
  // means nothing beside another.
  function mountAssistant() {
    assistant?.destroy();
@@ -20,10 +61,17 @@ diff -ru a/src/presentation/src/main.js b/src/presentation/src/main.js
    assistant = createAssistantPanel(assistantEnv());
    document.querySelector(".editor-split").append(assistant.el);
    // Left open, it opens again beside the next presentation.
-@@ -8341,14 +8346,18 @@
+@@ -8341,13 +8346,17 @@ function viewItems() {
        checked: inspectorVisible(),
        onSelect: toggleInspector,
      },
+-    {
+-      label: "AI assistant",
+-      icon: "Sparkles",
+-      shortcut: `${M}+J`,
+-      checked: !!assistant?.isOpen,
+-      onSelect: () => toggleAssistant(),
+-    },
 +    ...(assistant
 +      ? [
 +          {
@@ -36,17 +84,9 @@ diff -ru a/src/presentation/src/main.js b/src/presentation/src/main.js
 +        ]
 +      : []),
      {
--      label: "AI assistant",
--      icon: "Sparkles",
--      shortcut: `${M}+J`,
--      checked: !!assistant?.isOpen,
--      onSelect: () => toggleAssistant(),
--    },
--    {
        label: "Ribbon",
        icon: "PanelTop",
-       shortcut: `${M}+${ALT_KEY}+R`,
-@@ -16973,17 +16982,21 @@
+@@ -16973,17 +16982,21 @@ function objectContextMenu(e, s) {
          shortcut: `${M}+D`,
          onSelect: duplicateObject,
        },
@@ -79,3 +119,96 @@ diff -ru a/src/presentation/src/main.js b/src/presentation/src/main.js
        { separator: true },
        ...(canLink(obj)
          ? [
+diff --git a/src/presentation/src/review/index.js b/src/presentation/src/review/index.js
+index 4143d7f..6bd2a00 100644
+--- a/src/presentation/src/review/index.js
++++ b/src/presentation/src/review/index.js
+@@ -12,6 +12,7 @@ import { createComments } from "./comments.js";
+ import { createSpelling } from "./spelling.js";
+ import { createThesaurus } from "./thesaurus.js";
+ import { createTranslate } from "./translate.js";
++import { aiAvailable } from "./ai.js";
+ import { createAccessibility } from "./accessibility.js";
+ import { createCompare } from "./compare.js";
+ import { createFinal } from "./final.js";
+@@ -213,8 +214,9 @@ export function createReview(base) {
+           id: "language",
+           label: "Language",
+           icon: "language",
++          // Nextcloud: Translate needs an AI provider; the thesaurus has an offline fallback.
+           items: [
+-            {
++            aiAvailable() && {
+               type: "large",
+               id: "translate",
+               label: "Translate",
+@@ -242,7 +244,7 @@ export function createReview(base) {
+                 },
+               ],
+             },
+-          ],
++          ].filter(Boolean),
+         },
+         {
+           id: "review-comments",
+@@ -385,7 +387,7 @@ export function createReview(base) {
+         shortcut: "Shift+F7",
+         onSelect: () => thesaurus.open(),
+       },
+-      {
++      aiAvailable() && {
+         label: "Translate…",
+         icon: "o:translate",
+         onSelect: () => translate.open(),
+@@ -415,7 +417,7 @@ export function createReview(base) {
+         checked: comments.isOpen(),
+         onSelect: () => comments.toggle(),
+       },
+-    ];
++    ].filter(Boolean);
+   }
+   // Items for the File menu.
+   function fileMenuItems() {
+diff --git a/src/presentation/src/start/deck-from-prompt.js b/src/presentation/src/start/deck-from-prompt.js
+index 79aaaa8..68cc2fd 100644
+--- a/src/presentation/src/start/deck-from-prompt.js
++++ b/src/presentation/src/start/deck-from-prompt.js
+@@ -193,8 +193,10 @@ export async function generateDeck(
+   if (!chat) throw new Error("The AI service is not available.");
+   let text = "";
+   let seen = 0;
++  // Nextcloud: Stop also cancels an in-flight, non-streaming chat request.
+   for await (const part of chat(outlineMessages(description, { slides }), {
+     model,
++    signal,
+   })) {
+     if (signal?.aborted)
+       throw Object.assign(new Error("Stopped."), { stopped: true });
+diff --git a/src/presentation/src/start/start-screen.js b/src/presentation/src/start/start-screen.js
+index 156de6b..bbfecc8 100644
+--- a/src/presentation/src/start/start-screen.js
++++ b/src/presentation/src/start/start-screen.js
+@@ -54,6 +54,8 @@ export function homeRail(sections, current = "home") {
+  * the AI can be reached.
+  */
+ export function promptBox({ themes, theme, create, available }) {
++  // Nextcloud: no prompt when the server has no AI provider.
++  if (!available()) return null;
+   const field = el("textarea", {
+     class: "home-prompt-input",
+     rows: 2,
+@@ -129,9 +131,11 @@ export function promptBox({ themes, theme, create, available }) {
+       });
+       if (box.isConnected) status.textContent = "";
+     } catch (e) {
+-      status.textContent = e?.stopped
+-        ? "Stopped."
+-        : e?.message || "The presentation could not be written. Try again.";
++      // Nextcloud: an aborted (non-streamed) request rejects instead of ending the stream.
++      status.textContent =
++        controller.signal.aborted || e?.stopped
++          ? "Stopped."
++          : e?.message || "The presentation could not be written. Try again.";
+     } finally {
+       controller = null;
+       if (box.isConnected) busy(false);

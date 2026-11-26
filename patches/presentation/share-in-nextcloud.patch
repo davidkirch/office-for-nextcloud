@@ -1,11 +1,12 @@
-diff -ru a/src/presentation/src/main.js b/src/presentation/src/main.js
---- a/src/presentation/src/main.js	2026-11-24 03:24:10
-+++ b/src/presentation/src/main.js	2026-11-24 11:15:19
-@@ -3881,6 +3881,9 @@
+diff --git a/src/presentation/src/main.js b/src/presentation/src/main.js
+index 1b21778..378fa09 100644
+--- a/src/presentation/src/main.js
++++ b/src/presentation/src/main.js
+@@ -3947,6 +3947,9 @@ function editorTopbar() {
          { class: "header-right topbar-actions" },
          commandSearch(),
          saveButton(),
-+        globalThis.puter?.nextcloud?.share
++        globalThis.puter?.nextcloud?.capabilities?.share
 +          ? button("Share", "Link", () => globalThis.puter.nextcloud.share(doc?.path || saveCloud().then(() => doc?.path)), "secondary share-button")
 +          : null,
          assistantToggle(),

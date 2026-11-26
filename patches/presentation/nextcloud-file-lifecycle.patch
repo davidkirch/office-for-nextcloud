@@ -1,0 +1,426 @@
+diff --git a/src/presentation/src/cloud.js b/src/presentation/src/cloud.js
+index 725a44d..025637f 100644
+--- a/src/presentation/src/cloud.js
++++ b/src/presentation/src/cloud.js
+@@ -205,12 +205,21 @@ export async function readFile(path, { importing = false } = {}) {
+   if (importing) validateImportSize(blob.size);
+   return new Uint8Array(await blob.arrayBuffer());
+ }
+-export async function saveFile(bytes, name, path = null) {
++export async function saveFile(
++  bytes,
++  name,
++  path = null,
++  { restore = false } = {},
++) {
+   return sdk().fs.write(
+     path ||
+       `${FOLDER}/${cleanName(name, { stripExtension: false, maxLength: Infinity })}.pptx`,
+     new Blob([bytes], { type: MIME }),
+-    { overwrite: !!path, dedupeName: !path, createMissingParents: true },
++    {
++      overwrite: !!path && !restore,
++      dedupeName: !path,
++      createMissingParents: true,
++    },
+   );
+ }
+ // A rename never replaces another file: the drive would refuse it, in words
+@@ -253,7 +262,8 @@ export async function pickFile({ accept = [".pptx", ...OPENS_AS_COPY] } = {}) {
+ // it wrote, or null when it was cancelled.
+ export async function saveFileAs(blob, suggestedName) {
+   const item = await settleOnCancel(
+-    sdk().ui.showSaveFilePicker(blob, suggestedName),
++    // Nextcloud: the picker appends the PowerPoint extension when needed.
++    sdk().ui.showSaveFilePicker(blob, suggestedName, { accept: [".pptx"] }),
+   );
+   return item || null;
+ }
+diff --git a/src/presentation/src/main.js b/src/presentation/src/main.js
+index 9965a6d..1b21778 100644
+--- a/src/presentation/src/main.js
++++ b/src/presentation/src/main.js
+@@ -230,7 +230,11 @@ let retryDelay = 0;
+ const COMPARE_MAX_BYTES = 4 * 1024 * 1024;
+ const pendingCloudOpens = new Set();
+ const pendingFontCandidates = new Set();
+-const readOnlyDocument = () => !!doc && documentFontStatus(doc.pres).readOnly;
++// Nextcloud: enforce the file's share permissions before rendering editing tools.
++const readOnlyDocument = () =>
++  !!doc && (doc.writable === false || documentFontStatus(doc.pres).readOnly);
++const canSaveCopy = () =>
++  globalThis.puter?.nextcloud?.capabilities?.saveCopy !== false;
+ function cancelFontCandidates() {
+   for (const pres of pendingFontCandidates) disposeDocumentFonts(pres);
+   pendingFontCandidates.clear();
+@@ -781,7 +785,9 @@ async function shortcutsDialog() {
+       { class: "dialog-body shortcuts" },
+       ...[
+         ["Ctrl / ⌘ + S", "Save to Puter"],
+-        ["Ctrl / ⌘ + Shift + S", "Save a copy to Puter"],
++        ...(canSaveCopy()
++          ? [["Ctrl / ⌘ + Shift + S", "Save a copy to Puter"]]
++          : []),
+         ["Ctrl / ⌘ + O", "Open from Puter"],
+         ["Ctrl / ⌘ + P", "Print"],
+         ["Ctrl / ⌘ + F or H", "Find, or find and replace"],
+@@ -1678,6 +1684,7 @@ function libraryFileMenu(e, f) {
+                     if (doc?.path === path && doc.owner === requestOwner) {
+                       const target = doc;
+                       target.path = f.path;
++                      syncNextcloudDocument(target.path);
+                       target.name = cleanName(name);
+                       revision++;
+                       await mutationTail;
+@@ -1999,6 +2006,7 @@ async function openDocument(load, { pristine = false } = {}) {
+         maxLength: path || draft ? Infinity : 180,
+       }),
+       path,
++      writable: remote?.writable,
+       id: draft?.id || uuid(),
+       owner: draft?.owner || owner(),
+       pristine,
+@@ -2011,11 +2019,17 @@ async function openDocument(load, { pristine = false } = {}) {
+       uid: null,
+       remoteModified: null,
+       remoteSize: null,
++      // Nextcloud: keep the baseline of the active deck even if another read
++      // in this tab updates the shim's per-path ETag.
++      remoteEtag: loaded.remoteEtag ?? draft?.remoteEtag ?? null,
+       written: null,
+       conflict: null,
+       saveError: null,
+     };
+-    if (path) noteRemote(doc, remote, bytes);
++    if (path) {
++      noteRemote(doc, remote, bytes);
++      syncNextcloudDocument(path);
++    }
+     releaseDraftLocks();
+     lockDraft(doc.id).then(releaseDraftLocks);
+     index = 0;
+@@ -2099,6 +2113,10 @@ async function recover(draft) {
+           const stored = await drafts.getDraft(draft.id);
+           if (!stored || stored.owner !== owner())
+             throw new Error("This recovery draft is no longer available.");
++          const writable =
++            stored.path && globalThis.puter?.nextcloud
++              ? (await cloud.stat(stored.path).catch(() => null))?.writable
++              : undefined;
+           return {
+             pres: await restoreDeck(stored.bytes, { prepareFonts: false }),
+             name: stored.name,
+@@ -2110,6 +2128,7 @@ async function recover(draft) {
+               uid: stored.uid,
+               modified: stored.remoteModified,
+               size: stored.remoteSize,
++              writable,
+             },
+           };
+         });
+@@ -2126,7 +2145,7 @@ async function recover(draft) {
+ // `offerDraft` is false.
+ async function openCloud(file, { offerDraft = true } = {}) {
+   if (cloud.opensAsCopy(file.path || file.name)) return openCloudCopy(file);
+-  if (offerDraft) {
++  if (offerDraft && file.writable !== false) {
+     const request = documentRequest;
+     const draft = await unsavedDraftOf(file);
+     if (request !== documentRequest) return false;
+@@ -2166,11 +2185,12 @@ async function openCloud(file, { offerDraft = true } = {}) {
+           // The file is looked up before its bytes are read: a look-up after
+           // a slow read could describe a newer file than the one read, and
+           // the first save would then write over that newer file unasked.
+-          pending.remote = await locateFile(pending, file.uid);
++          pending.remote = (await locateFile(pending, file.uid)) ?? file;
+           // A file too large to open is refused before it is downloaded.
+           const size = cloud.sizeOf(pending.remote);
+           if (size != null) validateImportSize(size);
+           bytes = await cloud.readFile(pending.path, { importing: true });
++          pending.remoteEtag = globalThis.puter?.nextcloud?.etag(pending.path);
+           break;
+         } catch (error) {
+           if (request !== documentRequest) return;
+@@ -2509,6 +2529,7 @@ async function persistDraft() {
+       uid: snapshot.uid,
+       remoteModified: snapshot.remoteModified,
+       remoteSize: snapshot.remoteSize,
++      remoteEtag: snapshot.remoteEtag,
+       theme,
+       // The undo history already holds this revision serialized; reuse it
+       // instead of serializing the whole package a second time per edit.
+@@ -2756,6 +2777,8 @@ async function saveCloud(
+   { force = false, quiet = false, chosen = null } = {},
+ ) {
+   const target = chosen?.target ?? doc;
++  // Nextcloud: a file without write permission is never uploaded (it would only be refused).
++  if (!chosen && readOnlyDocument()) return false;
+   await settled();
+   if (!target || (doc !== target && !chosen)) return false;
+   if (!account) {
+@@ -2782,6 +2805,7 @@ async function saveCloud(
+     });
+   }
+   const accountVersion = accountRequest;
++  const nextcloud = globalThis.puter?.nextcloud;
+   const saved = await saveQueue.run(async () => {
+     // An autosave that waited behind a save of the same revision has nothing
+     // left to upload. A file the dialog wrote is adopted even when another
+@@ -2793,6 +2817,7 @@ async function saveCloud(
+     updateSaveStatus();
+     const rev = chosen ? chosen.rev : revision;
+     const firstSave = !target.path || !!chosen;
++    const restore = !!nextcloud && force && target.conflict === "missing";
+     try {
+       if (!firstSave && !force) {
+         // Each check answers afresh; one that fails leaves no stale answer.
+@@ -2805,8 +2830,15 @@ async function saveCloud(
+         }
+       }
+       const bytes = chosen?.bytes ?? (await fileBytes(target.pres));
++      // Nextcloud: a confirmed replacement refreshes If-Match, while putting
++      // back a missing file uses If-None-Match so a newly arrived file is safe.
++      if (nextcloud && !firstSave && !restore) {
++        if (force) await nextcloud.overwrite(target.path);
++        else nextcloud.adoptEtag(target.path, target.remoteEtag);
++      }
+       const file =
+-        chosen?.file ?? (await cloud.saveFile(bytes, target.name, target.path));
++        chosen?.file ??
++        (await cloud.saveFile(bytes, target.name, target.path, { restore }));
+       target.path = file.path || target.path;
+       if (!target.path)
+         throw new Error("Puter did not return the saved file location.");
+@@ -2814,6 +2846,7 @@ async function saveCloud(
+         target.name = cleanName(file.name || target.path.split("/").pop(), {
+           maxLength: Infinity,
+         });
++      target.remoteEtag = nextcloud?.etag(target.path) ?? null;
+       // A write that reports no time is looked up, or the next save could not
+       // tell whether the file changed elsewhere since.
+       const written =
+@@ -2825,7 +2858,10 @@ async function saveCloud(
+       target.saveError = null;
+       if (doc === target) {
+         retryDelay = 0;
+-        if (firstSave) showDocumentName(target.name);
++        if (firstSave) {
++          syncNextcloudDocument(target.path);
++          showDocumentName(target.name);
++        }
+         target.owner = owner();
+         // A file the dialog put outside the Presentations folder is listed
+         // in the library as one opened from elsewhere on the drive is.
+@@ -2854,12 +2890,22 @@ async function saveCloud(
+             uid: target.uid,
+             remoteModified: target.remoteModified,
+             remoteSize: target.remoteSize,
++            remoteEtag: target.remoteEtag,
+             cloudSaved: target.draftedRevision === rev,
+           })
+           .catch(warnStorage);
+       }
+       return true;
+     } catch (error) {
++      // Nextcloud: If-Match can fail even after a successful preflight.
++      if (
++        error?.code === "file_changed" ||
++        (restore && error?.code === "item_with_same_name_exists")
++      ) {
++        target.conflict = "changed";
++        if (!quiet) queueMicrotask(() => askAboutConflict(target));
++        return false;
++      }
+       // The edits stay dirty and on this device. A failure that passes (the
+       // connection dropped, say) must not need another edit to be tried
+       // again; one that lasts is not helped by sending the whole file every
+@@ -2894,7 +2940,9 @@ async function saveCloud(
+ // that failed at open) there is nothing to compare, and the save goes ahead
+ // as it always did. A look-up that fails now fails the save, which retries.
+ async function remoteConflict(target) {
+-  if (!cloud.canStat() || target.remoteModified == null) return null;
++  const nextcloud = globalThis.puter?.nextcloud;
++  if (!cloud.canStat() || (!nextcloud && target.remoteModified == null))
++    return null;
+   let found = await cloud.stat(target.path);
+   if (!found) {
+     const moved = await cloud.statByUid(target.uid).catch(() => null);
+@@ -2902,6 +2950,12 @@ async function remoteConflict(target) {
+     await followFile(target, moved);
+     found = moved;
+   }
++  // Nextcloud: the ETag detects same-size replacements with older mtimes.
++  // Recovered drafts from older builds have no trusted ETag.
++  if (nextcloud)
++    return target.remoteEtag && found.etag === target.remoteEtag
++      ? null
++      : "changed";
+   const modified = cloud.modifiedMs(found);
+   const size = cloud.sizeOf(found);
+   const resized =
+@@ -2943,6 +2997,7 @@ async function followFile(target, moved) {
+   if (cloud.sizeOf(moved) === target.remoteSize)
+     target.remoteModified = cloud.modifiedMs(moved) ?? target.remoteModified;
+   if (doc === target) {
++    syncNextcloudDocument(target.path);
+     showDocumentName(target.name);
+     toast(
+       `“${target.name}” was moved or renamed. It is saved where it is now.`,
+@@ -3000,7 +3055,9 @@ function conflictPrompt(target, { leaving = false } = {}) {
+         ...stay,
+         ...leave,
+         { label: "Put it back", value: "restore" },
+-        { label: "Save as a new file", value: "new", kind: "primary" },
++        ...(canSaveCopy()
++          ? [{ label: "Save as a new file", value: "new", kind: "primary" }]
++          : []),
+       ],
+     };
+   return {
+@@ -3017,7 +3074,9 @@ function conflictPrompt(target, { leaving = false } = {}) {
+         ? []
+         : [
+             { label: "Open their version", value: "reload" },
+-            { label: "Save mine as a copy", value: "copy" },
++            ...(canSaveCopy()
++              ? [{ label: "Save mine as a copy", value: "copy" }]
++              : []),
+           ]),
+       { label: "Replace with mine", value: "overwrite", kind: "danger" },
+     ],
+@@ -3063,7 +3122,7 @@ async function saveAsNewFile(target) {
+ // the copy goes to the Presentations folder under the name asked for.
+ async function saveCopy() {
+   const target = doc;
+-  if (!target) return;
++  if (!target || !canSaveCopy()) return;
+   if (cloud.asksWhereToSave())
+     return cloud.oneDialog(`copy:${target.id}`, () => copyOf(target, true));
+   return copyOf(target, false);
+@@ -3424,6 +3483,7 @@ async function renameDoc() {
+     const path = target.path;
+     if (path) {
+       target.path = await renameCloudPath(path, name);
++      if (doc === target) syncNextcloudDocument(target.path);
+     }
+     target.name = cleanName(name);
+     try {
+@@ -3479,6 +3539,22 @@ function fontLoadNotice() {
+       : null,
+   );
+ }
++// Nextcloud: update the host only after this path became the active document.
++function syncNextcloudDocument(path) {
++  globalThis.puter?.nextcloud?.setDocument(path).catch(console.error);
++}
++
++// Nextcloud: the shim's label listener and this handler run the same close
++// flow (puter.nextcloud.close), so the shared label is safe.
++const backLabel = () =>
++  globalThis.puter?.nextcloud
++    ? "Back to Files"
++    : "Back to presentations";
++const backToFiles = run(async () => {
++  if (globalThis.puter?.nextcloud) await globalThis.puter.nextcloud.close();
++  else if (await leaveEditor()) await home();
++});
++
+ function renderReadOnly() {
+   clearTimeout(fileDateTimer);
+   clearThumbnailQueue();
+@@ -3550,13 +3626,7 @@ function renderReadOnly() {
+         el(
+           "div",
+           { class: "font-viewer-actions" },
+-          iconButton(
+-            "Back to presentations",
+-            "ArrowLeft",
+-            run(async () => {
+-              if (await leaveEditor()) await home();
+-            }),
+-          ),
++          iconButton(backLabel(), "ArrowLeft", backToFiles),
+           el("h1", { class: "font-viewer-title" }, doc.name),
+           button(
+             "Download PowerPoint",
+@@ -3576,7 +3646,9 @@ function renderReadOnly() {
+       el(
+         "p",
+         { class: "font-viewer-message" },
+-        "View only. An embedded font permits viewing and printing, but not editing this presentation.",
++        doc.writable === false
++          ? "View only. You don’t have permission to edit this presentation in Nextcloud."
++          : "View only. An embedded font permits viewing and printing, but not editing this presentation.",
+       ),
+       fontLoadNotice(),
+       el(
+@@ -3823,13 +3895,7 @@ function editorTopbar() {
+     el(
+       "div",
+       { class: "topbar-row" },
+-      iconButton(
+-        "Back to presentations",
+-        "ArrowLeft",
+-        run(async () => {
+-          if (await leaveEditor()) await home();
+-        }),
+-      ),
++      iconButton(backLabel(), "ArrowLeft", backToFiles),
+       appIcon("brand-mark editor-brand desktop-only"),
+       el(
+         "div",
+@@ -8115,12 +8181,16 @@ function fileMenu(anchor, collect = null) {
+         shortcut: `${M}+S`,
+         onSelect: run(() => saveCloud()),
+       },
+-      {
+-        label: "Save a copy to Puter",
+-        icon: "CopyPlus",
+-        shortcut: `${M}+Shift+S`,
+-        onSelect: run(saveCopy),
+-      },
++      ...(canSaveCopy()
++        ? [
++            {
++              label: "Save a copy to Puter",
++              icon: "CopyPlus",
++              shortcut: `${M}+Shift+S`,
++              onSelect: run(saveCopy),
++            },
++          ]
++        : []),
+       {
+         label: "Save as template",
+         icon: "LayoutTemplate",
+@@ -8232,11 +8302,9 @@ function fileMenu(anchor, collect = null) {
+         onSelect: shortcutsDialog,
+       },
+       {
+-        label: "Back to presentations",
++        label: backLabel(),
+         icon: "ArrowLeft",
+-        onSelect: run(async () => {
+-          if (await leaveEditor()) await home();
+-        }),
++        onSelect: backToFiles,
+       },
+     ],
+   });
+@@ -19090,7 +19158,7 @@ function openDriveItems(items) {
+   }
+   const name = item.name || cloud.displayName(item.path);
+   if (cloud.isOpenableName(name)) {
+-    openCloud({ path: item.path, name, uid: item.uid }).catch(fail);
++    openCloud({ ...item, name }).catch(fail);
+     return;
+   }
+   const type =
+@@ -19139,7 +19207,7 @@ async function openLaunched(items) {
+   );
+   setTitle(cleanName(name));
+   try {
+-    if (await openCloud({ path: item.path, name, uid: item.uid })) return;
++    if (await openCloud({ ...item, name })) return;
+   } catch (error) {
+     fail(error);
+   }

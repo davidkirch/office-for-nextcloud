@@ -1,0 +1,52 @@
+diff --git a/src/presentation/src/clipboard-store.js b/src/presentation/src/clipboard-store.js
+index 67c51b7..353f692 100644
+--- a/src/presentation/src/clipboard-store.js
++++ b/src/presentation/src/clipboard-store.js
+@@ -6,7 +6,8 @@
+ // a full disk) leaves pasting to text, as before.
+ const DB = "presentation-clipboard-v1";
+ const STORE = "clipboard";
+-const KEY = "last";
++// Nextcloud: every account (and public link) shares this origin; keep each one's copies apart.
++const key = async () => `last:${(await globalThis.puter.auth.getUser()).uuid}`;
+ 
+ let opening = null;
+ function open() {
+@@ -34,10 +35,12 @@ function run(mode, act) {
+   );
+ }
+ // Keeps `entry` ({ token, bytes, ... }) as the shared copy.
+-export function shareClipboard(entry) {
+-  return run("readwrite", (store) => store.put(entry, KEY));
++export async function shareClipboard(entry) {
++  const k = await key();
++  return run("readwrite", (store) => store.put(entry, k));
+ }
+ // The last copy made in any tab, or null.
+ export async function sharedClipboard() {
+-  return (await run("readonly", (store) => store.get(KEY))) ?? null;
++  const k = await key();
++  return (await run("readonly", (store) => store.get(k))) ?? null;
+ }
+diff --git a/src/presentation/src/review/speller.js b/src/presentation/src/review/speller.js
+index daa1dd6..9cf6835 100644
+--- a/src/presentation/src/review/speller.js
++++ b/src/presentation/src/review/speller.js
+@@ -3,7 +3,7 @@
+ // the user added. Also which words of a text to check, and how to order
+ // suggestions.
+ 
+-const PERSONAL_KEY = "presentation:dictionary";
++let PERSONAL_KEY = "presentation:dictionary";
+ 
+ // Addresses, paths and handles are not words to check.
+ const ADDRESS = /^(?:https?:\/\/|www\.|mailto:)|@|\\|\/|\.[a-z]{2,4}$/i;
+@@ -169,6 +169,8 @@ export function loadSpeller(base = document.baseURI) {
+       fetchText("en-US.aff"),
+       fetchText("en-US.dic"),
+     ]);
++    // Nextcloud: every account shares this origin's storage; keep each one's own words apart.
++    PERSONAL_KEY = `presentation:dictionary:${(await globalThis.puter.auth.getUser()).uuid}`;
+     const engine = nspell(aff, dic);
+     for (const w of [...COMMON_WORDS, ...personalWords()]) engine.add(w);
+     const correct = (word) =>
