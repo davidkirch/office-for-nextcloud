@@ -1,0 +1,10 @@
+--- a/src/spreadsheet/src/ui/appmenu.js
++++ b/src/spreadsheet/src/ui/appmenu.js
+@@ -247,6 +247,7 @@
+       el('nav.about-links', { 'aria-label': 'Puter' }, ABOUT_LINKS.map(([label, href]) =>
+         el('a.about-link', { href, ...external, 'aria-label': t('appmenu.opensInNewTab', { label: t(label) }) }, t(label), opensNew.cloneNode(true)))),
+       credits,
++      el('p.about-legal', {}, el('a', { href: '../../source/index.html', ...external }, 'Source code'), ' (AGPL-3.0, modified for Nextcloud)'),
+       el('p.about-legal', {}, t('appmenu.copyright', { year: new Date().getFullYear(), company: COMPANY }))),
+   });
+ }

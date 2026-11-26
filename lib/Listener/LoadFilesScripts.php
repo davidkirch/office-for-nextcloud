@@ -11,7 +11,7 @@ use OCP\EventDispatcher\IEventListener;
 use OCP\Util;
 
 /**
- * "Open with Puter" in Files, and on public share pages (which render Files' public view).
+ * "Open in Office" in Files, and on public share pages (which render Files' public view).
  *
  * @template-implements IEventListener<LoadAdditionalScriptsEvent|BeforeTemplateRenderedEvent>
  */

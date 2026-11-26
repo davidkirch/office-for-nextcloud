@@ -2,18 +2,17 @@
 <info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
 	  xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
 	<id>puteroffice</id>
-	<name>Puter Office</name>
-	<summary>Edit spreadsheets, documents and presentations with the open-source Puter editors</summary>
-	<description>Opens office files in the Puter Spreadsheet, Documents and Presentation editors, right in the browser. Files stay in your Nextcloud.</description>
+	<name>Office for Nextcloud</name>
+	<summary>Edit spreadsheets, documents and presentations in the browser, based on the open-source Puter editors</summary>
+	<description>Opens .xlsx, .docx and .pptx files in Spreadsheet, Documents and Presentation editors, right in the browser, with live co-editing for documents. Files stay in your Nextcloud. Based on the open-source (AGPL-3.0) editors from HeyPuter/everything; not affiliated with or endorsed by Puter Technologies Inc.</description>
 	<version>0.11.0</version>
 	<licence>agpl</licence>
 	<author>David Kirchner</author>
 	<namespace>PuterOffice</namespace>
 	<category>office</category>
-	<website>https://github.com/HeyPuter/everything</website>
-	<!-- Placeholder URLs until the Puter Office repository is published. -->
-	<bugs>https://example.com/puter-office-nextcloud/issues</bugs>
-	<repository type="git">https://example.com/puter-office-nextcloud.git</repository>
+	<website>https://github.com/davidkirch/office-for-nextcloud</website>
+	<bugs>https://github.com/davidkirch/office-for-nextcloud/issues</bugs>
+	<repository type="git">https://github.com/davidkirch/office-for-nextcloud.git</repository>
 	<dependencies>
 		<nextcloud min-version="33" max-version="35"/>
 	</dependencies>

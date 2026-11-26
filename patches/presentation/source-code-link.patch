@@ -1,0 +1,15 @@
+--- a/src/presentation/src/main.js
++++ b/src/presentation/src/main.js
+@@ -8758,6 +8758,12 @@
+         cloud.asksWhereToSave()
+           ? "Saved presentations live in your own Puter cloud, in the folder you choose when you first save them. Recovery drafts stay on this device."
+           : "Saved presentations live in your own Puter cloud under Presentations/. Recovery drafts stay on this device.",
++      ),
++      el(
++        "p",
++        { class: "muted" },
++        el("a", { href: "../../source/index.html", target: "_blank", rel: "noopener" }, "Source code"),
++        " (AGPL-3.0, modified for Nextcloud)",
+       ),
+     ),
+     cancel: null,

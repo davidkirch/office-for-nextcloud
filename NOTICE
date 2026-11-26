@@ -1,0 +1,21 @@
+Office for Nextcloud
+Copyright (C) 2026 the Office for Nextcloud contributors
+Licensed under the GNU Affero General Public License, version 3 only (see LICENSE).
+
+This app bundles modified versions of the Spreadsheet, Documents and Presentation editors from
+https://github.com/HeyPuter/everything (src/spreadsheet, src/documents, src/presentation),
+Copyright (c) 2026 Puter Technologies Inc., licensed under AGPL-3.0-only.
+
+Modifications: the editors are built from the upstream commit recorded in editors/<name>/.source-commit
+with this repository's patches/<name>/*.patch and overrides/<name>/ applied by dev/build-editors.sh, which
+also replaces the Puter SDK with js/puter-nextcloud.js and renames "Puter" to "Nextcloud" in the interface.
+The git history of this repository dates each change.
+
+Office for Nextcloud is not affiliated with or endorsed by Puter Technologies Inc. "Puter" is used
+only to name where the editors come from; the AGPL grants no trademark rights (section 7e).
+
+Third-party components inside the editors keep their own licenses; see each editor's licenses/,
+THIRD_PARTY_NOTICES.txt and assets/*-LICENSE-*.txt files.
+
+Source code: every package includes source/index.html and source/source.tar.gz (this repository at the
+packaged version); the editors' About dialogs link to them.

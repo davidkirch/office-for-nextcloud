@@ -1,8 +1,10 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# Puter Office for Nextcloud
+# Office for Nextcloud
 
-Opens office files from Nextcloud Files in the [Puter](https://github.com/HeyPuter/everything) editors.
+Opens office files from Nextcloud Files in the Spreadsheet, Documents and Presentation editors from
+[HeyPuter/everything](https://github.com/HeyPuter/everything), modified for Nextcloud. Not affiliated with or
+endorsed by Puter Technologies Inc.
 Spreadsheet (`.xlsx`), Documents (`.docx`) and Presentation (`.pptx`). Nextcloud 33 to 35.
 
 ## How it works
@@ -11,7 +13,7 @@ The Puter editors only talk to a global `window.puter`. `js/puter-nextcloud.js` 
 Nextcloud (WebDAV for files, the session for auth), and `dev/build-editors.sh` swaps it in for
 `js.puter.com` at build time. The editors are not forked.
 
-- `src/files.js` → `js/puteroffice-files.mjs`: the "Open with Puter" default action in Files.
+- `src/files.js` → `js/puteroffice-files.mjs`: the "Open in Office" default action in Files.
 - "New spreadsheet / document / presentation" are Nextcloud template creators
   (`lib/Listener/TemplateListener.php`): they appear in the Files "+" menu (with Nextcloud's name prompt)
   and in the Office app. A new file gets the blank from `blank/`, which each editor saved itself.
@@ -97,7 +99,7 @@ npm install
 npm run build:editors      # needs ~/Documents/tech/everything (or EVERYTHING=…)
 npm run build              # Files integration bundle
 npm run check              # shim self-check, no server needed
-DOCKER_CONFIG=$PWD/.docker npm run deploy   # copy into the local AIO container + enable
+npm run deploy             # copy into a local AIO container (nextcloud-aio-nextcloud) + enable
 ```
 
 Run `npm run package` to build the app and write `dist/puteroffice-<version>.tar.gz`.
@@ -107,21 +109,18 @@ editor builds when they share an upstream revision.
 
 ## License
 
-Puter Office is licensed under AGPL-3.0-only. The editors come from [HeyPuter/everything](https://github.com/HeyPuter/everything).
-Spreadsheet and Presentation declare AGPL-3.0-only upstream. Documents has no package license field
-and the upstream repository's root license is MIT. The upstream sources at each built editor's
-`.source-commit`, together with this repository's `patches/`, `overrides/` and build scripts,
-are the corresponding source for the bundled editors.
+AGPL-3.0-only (`LICENSE`); `NOTICE` has the copyright and modification notices.
 
-## Local Nextcloud (AIO on Kiri)
+The editors are [HeyPuter/everything](https://github.com/HeyPuter/everything)'s Spreadsheet, Documents and
+Presentation (AGPL-3.0-only, Copyright Puter Technologies Inc.; the repository root's MIT license does not
+cover them). Their corresponding source is the upstream commit in `editors/<name>/.source-commit` plus this
+repository's `patches/`, `overrides/` and `dev/build-editors.sh`.
 
-- Nextcloud: https://nextcloud-aio-apache.kiri.local (user `admin`)
-- AIO admin: https://aio.kiri.local (a Caddy container `aio` fronting the mastercontainer's self-signed :8080)
-- AI: `integration_openai` points at OpenRouter (`openai/gpt-4o-mini`); the key is in Nextcloud's
-  sensitive app config.
-- Admin password: `docker exec nextcloud-aio-mastercontainer php -r '$c=json_decode(file_get_contents("/mnt/docker-aio-config/data/configuration.json"),true); echo $c["secrets"]["NEXTCLOUD_PASSWORD"];'`
-- `.docker/` is a copy of the Docker config without `credsStore` (no credential helper installed).
-- Kiri answers "already connected to network" with 409 where Docker uses 403, which AIO doesn't expect.
-  `DockerActionManager.php` in the mastercontainer is patched (`kiri-dev-patch`); an AIO image update
-  drops the patch: re-apply with the `sed` in git history / this README if `/containers` errors again:
-  `docker exec -u root nextcloud-aio-mastercontainer sed -i 's/if (\$e->getCode() !== 403) {/if (!in_array($e->getCode(), [403, 409], true)) {/' /var/www/docker-aio/php/src/Docker/DockerActionManager.php`
+AGPL section 13 requires offering that source to everyone who uses the editors over the network. Each
+package therefore ships `source/index.html` and `source/source.tar.gz` (this repository as packaged), and every
+editor's About dialog links to `source/index.html` (`patches/<name>/source-code-link.patch`). Keep that link working when
+changing the package or the About dialogs.
+
+"Puter" is Puter Technologies' name: it appears only to say where the editors come from. The app's own name
+(Office for Nextcloud) and its Files action (Open in Office) avoid it; the build renames "Puter" to
+"Nextcloud" inside the editors.

@@ -77,7 +77,7 @@ function openOverFiles(node) {
 for (const [editor, { mimes, icon }] of Object.entries(EDITORS)) {
 	registerFileAction({
 		id: `puteroffice-${editor}`,
-		displayName: () => 'Open with Puter',
+		displayName: () => 'Open in Office',
 		iconSvgInline: () => icon,
 		default: DefaultType.DEFAULT,
 		order: -10,
